@@ -95,6 +95,7 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
       // The capsule must stay taller than the eye.
       cfg.height = Math.max(cfg.height, cfg.eyeHeight + 0.1 / mpu);
     },
+    walkTo: (origin, direction, blockAt) => nav.walkToRay(origin, direction, blockAt),
   });
   viewer.onFrame.push(({ now }) => exhibit.update(now));
   const layer = {

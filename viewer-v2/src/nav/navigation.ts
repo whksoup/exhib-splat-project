@@ -15,7 +15,7 @@
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { CollisionWorld } from "./colliders";
+import { CollisionWorld, type ColliderKind } from "./colliders";
 import { NavDebugView } from "./debug";
 import { NavInputDevice } from "./input";
 import type { NavigationConfig, NavMode, NavPose } from "./navConfig";
@@ -55,6 +55,28 @@ function injectCss(): void {
 
 /** Primary input is a finger (phones, tablets); touch-screen laptops still count as mouse. */
 const isTouch = () => typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true;
+
+/** Tap-to-move (metres): farthest tap that starts a walk, and how far in front of a tapped wall to stop. */
+const TAP_RANGE_M = 40;
+const WALL_STANDOFF_M = 2.5;
+/** Arrive within this, run beyond this, and give up after this long without getting closer. */
+const ARRIVE_M = 0.15;
+const RUN_BEYOND_M = 8;
+const STALL_MS = 700;
+const TAP_TURN_DEG_PER_S = 150;
+const TAP_KINDS: ReadonlySet<ColliderKind> = new Set(["floor", "wall", "bound", "solid"]);
+const FLOOR_KINDS: ReadonlySet<ColliderKind> = new Set(["floor", "solid"]);
+
+interface WalkTarget {
+  x: number;
+  z: number;
+  /** Yaw to turn to while walking (a tapped wall), else keep looking where the visitor looks. */
+  face: number | null;
+  best: number;
+  bestAt: number;
+}
+
+const wrapDeg = (d: number) => ((((d + 180) % 360) + 360) % 360) - 180;
 
 export class Navigation {
   readonly player: PlayerController;
@@ -123,6 +145,7 @@ export class Navigation {
   }
 
   teleport(pose: NavPose): void {
+    this.walkTarget = null;
     this.player.teleport(pose);
     this.syncDebug();
   }
@@ -132,8 +155,110 @@ export class Navigation {
   }
 
   respawn(): void {
+    this.walkTarget = null;
     this.player.respawn();
     this.syncDebug();
+  }
+
+  /**
+   * Tap-to-move: walk to where a view ray (world units, e.g. through a tapped
+   * pixel) first meets the collision world. A floor: walk to that spot. A wall
+   * or barrier: walk to a point WALL_STANDOFF_M in front of it, turning to face
+   * it. The walk uses the normal physics (collisions, steps), so it stops at
+   * anything in the way; joystick, keys or another tap take over. Returns false
+   * (nothing happens) when the ray hits nothing in range or there is no floor
+   * to stand on there.
+   */
+  walkToRay(origin: [number, number, number], direction: [number, number, number], blockAt?: number): boolean {
+    const cfg = this.opts.config;
+    const m = 1 / (cfg.metresPerUnit && cfg.metresPerUnit > 0 ? cfg.metresPerUnit : 1);
+    const o = new THREE.Vector3(...origin);
+    const dir = new THREE.Vector3(...direction).normalize();
+    let hit = this.world.raycastAll(o, dir, TAP_RANGE_M * m, TAP_KINDS)[0];
+    // Something the collision proxy doesn't have (an artwork) is in the way first: treat it as a wall.
+    if (blockAt !== undefined && blockAt <= TAP_RANGE_M * m && (!hit || hit.distance > blockAt)) {
+      const facing = new THREE.Vector3(-dir.x, 0, -dir.z);
+      if (facing.lengthSq() < 1e-6) return false;
+      hit = { point: o.clone().addScaledVector(dir, blockAt), normal: facing.normalize(), distance: blockAt, kind: "solid" };
+    }
+    if (!hit) return false;
+    const floorCos = Math.cos(THREE.MathUtils.degToRad(cfg.maxSlopeDeg));
+    let x = hit.point.x;
+    let z = hit.point.z;
+    let face: number | null = null;
+    if (hit.normal.y < floorCos) {
+      const nx = hit.normal.x;
+      const nz = hit.normal.z;
+      const len = Math.hypot(nx, nz);
+      if (len < 1e-3) return false; // a ceiling
+      x += (nx / len) * WALL_STANDOFF_M * m;
+      z += (nz / len) * WALL_STANDOFF_M * m;
+      // Facing the wall: forward (-sin yaw, -cos yaw) = -normal.
+      face = THREE.MathUtils.radToDeg(Math.atan2(nx, nz));
+    }
+    // There must be a walkable floor under the target, not far below or above the visitor.
+    const top = Math.max(hit.point.y, this.player.feet.y) + cfg.height;
+    const floor = this.world
+      .raycastAll(new THREE.Vector3(x, top, z), new THREE.Vector3(0, -1, 0), cfg.height * 4, FLOOR_KINDS)
+      .find((h) => h.normal.y >= floorCos);
+    if (!floor) return false;
+    const dist = Math.hypot(x - this.player.feet.x, z - this.player.feet.z);
+    this.walkTarget = { x, z, face, best: dist, bestAt: performance.now() };
+    return true;
+  }
+
+  /** True while a tap-to-move walk is under way. */
+  get walkingToTarget(): boolean {
+    return this.walkTarget !== null;
+  }
+
+  private walkTarget: WalkTarget | null = null;
+
+  /** Turn a tap-to-move target into joystick-like input for this frame (or drop it). */
+  private steer(input: ReturnType<NavInputDevice["poll"]>, dt: number): void {
+    const t = this.walkTarget;
+    if (!t) return;
+    // The visitor's own movement takes over.
+    if (input.moveX !== 0 || input.moveY !== 0 || input.moveUp !== 0 || this.player.isAnimating) {
+      this.walkTarget = null;
+      return;
+    }
+    const cfg = this.opts.config;
+    const m = 1 / (cfg.metresPerUnit && cfg.metresPerUnit > 0 ? cfg.metresPerUnit : 1);
+    const dx = t.x - this.player.feet.x;
+    const dz = t.z - this.player.feet.z;
+    const dist = Math.hypot(dx, dz);
+    const yaw = this.player.getPose().yaw ?? 0;
+    const turn = t.face === null ? 0 : wrapDeg(t.face - yaw);
+    const turned = Math.abs(turn) <= 0.5;
+    if (!turned) {
+      const step = TAP_TURN_DEG_PER_S * dt;
+      input.lookYaw += Math.max(-step, Math.min(step, turn));
+    }
+    const now = performance.now();
+    if (dist < t.best - 0.02 * m) {
+      t.best = dist;
+      t.bestAt = now;
+    }
+    if (dist < ARRIVE_M * m || now - t.bestAt > STALL_MS) {
+      // Arrived, or blocked by something: stop here. A wall tap still finishes its turn.
+      if (turned) this.walkTarget = null;
+      else {
+        t.x = this.player.feet.x;
+        t.z = this.player.feet.z;
+        t.best = 0;
+        t.bestAt = now;
+      }
+      return;
+    }
+    const yawR = THREE.MathUtils.degToRad(yaw);
+    const ux = dx / dist;
+    const uz = dz / dist;
+    // Inverse of the player's yaw-relative wish: forward (-sin, -cos), right (cos, -sin).
+    const slow = Math.min(1, dist / (0.6 * m));
+    input.moveY = (-Math.sin(yawR) * ux - Math.cos(yawR) * uz) * slow;
+    input.moveX = (Math.cos(yawR) * ux - Math.sin(yawR) * uz) * slow;
+    input.run = dist > RUN_BEYOND_M * m;
   }
 
   get config(): NavigationConfig {
@@ -157,6 +282,7 @@ export class Navigation {
 
   setActive(active: boolean): void {
     this.active = active;
+    if (!active) this.walkTarget = null;
     this.input.setActive(active);
     this.lastTime = null;
     this.syncDebug();
@@ -186,6 +312,7 @@ export class Navigation {
     const dt = this.lastTime === null ? 0 : (now - this.lastTime) / 1000;
     this.lastTime = now;
     const input = this.input.poll();
+    this.steer(input, dt);
     // Hold the player still until the collision GLB has loaded (or failed).
     if (this.collisionStatus !== "loading") this.player.step(dt, input);
     this.player.getEyePosition(camera.position);

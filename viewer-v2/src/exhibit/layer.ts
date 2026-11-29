@@ -56,6 +56,12 @@ export interface ExhibitLayerOptions {
   onEditWork?(edit: WorkEdit): unknown;
   /** Debug mode: fly freely through everything instead of walking. */
   setFlying?(on: boolean): void;
+  /**
+   * Tap-to-move: a click / tap on the canvas that opens no artwork walks to
+   * where this view ray meets the floor (or stops in front of a wall).
+   * Returns true when a walk started.
+   */
+  walkTo?(origin: [number, number, number], direction: [number, number, number], blockAt?: number): boolean;
 }
 
 /**
@@ -69,6 +75,9 @@ export const LAYER_TUNING = Object.freeze({ focusRange: 10, lookAngleDeg: 8, mar
 
 const CSS = `
 body.embedded .nav-hud, body.embedded .nav-cross { display: none !important; }
+.ex-tap { position: fixed; width: 34px; height: 34px; margin: -17px 0 0 -17px; border: 2px solid #fbfaf6; border-radius: 50%;
+  box-shadow: 0 0 0 1px #2222227a; pointer-events: none !important; animation: ex-tap .55s ease-out forwards; z-index: 5; }
+@keyframes ex-tap { from { transform: scale(.4); opacity: 1; } to { transform: scale(1.15); opacity: 0; } }
 /* Light-mode ArtScience-style chrome (In the Ether style study, Nov 2026): Plus Jakarta Sans standing
    in for Artex, paper surfaces, charcoal ink, 24/16 px cards, pill actions, instant hover colour. */
 @font-face { font-family: "Plus Jakarta Sans"; src: url("fonts/plus-jakarta-sans-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
@@ -820,8 +829,27 @@ export class ExhibitLayer {
       this.ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), this.o.camera);
       const { origin: a, direction: d } = this.ray.ray;
       id = pickWork([a.x, a.y, a.z], [d.x, d.y, d.z], this.works, this.tuning.focusRange / this.mpu);
+      // Tap-to-move: a tap that opens no artwork walks to the floor (or a wall) under it. An artwork
+      // farther along the ray (beyond opening range) stops the walk in front of it instead of through it.
+      if (!id) {
+        const far = pickWork([a.x, a.y, a.z], [d.x, d.y, d.z], this.works, Infinity);
+        const w = far ? this.works.find((x) => x.id === far) : undefined;
+        const blockAt = w ? Math.max(0, (w.center[0] - a.x) * d.x + (w.center[1] - a.y) * d.y + (w.center[2] - a.z) * d.z - w.radius) : undefined;
+        if (this.o.walkTo?.([a.x, a.y, a.z], [d.x, d.y, d.z], blockAt)) this.showTap(e.clientX, e.clientY);
+      }
     }
     if (id) this.open(id);
+  }
+
+  /** A short ring where the visitor tapped to walk. */
+  private showTap(x: number, y: number): void {
+    const ring = document.createElement("div");
+    ring.className = "ex-tap";
+    ring.style.left = `${x}px`;
+    ring.style.top = `${y}px`;
+    document.body.append(ring);
+    ring.addEventListener("animationend", () => ring.remove(), { once: true });
+    setTimeout(() => ring.remove(), 1000);
   }
 
   private onKey(e: KeyboardEvent): void {
