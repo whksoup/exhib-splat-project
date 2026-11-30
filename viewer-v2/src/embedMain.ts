@@ -2,9 +2,14 @@
  * Boot path for `?embedded=1` (see src/embed.ts): no viewer chrome, walk
  * controls only, and a `window.splatWalk` API plus ready / failed messages for
  * the exhibition host.
+ *
+ * The walk (navigation, exhibit layer, host API) is renderer-independent and
+ * runs on a WalkHost: the viewer-v2 Viewer (Spark / GSL) by default, or the
+ * SuperSplat viewer with `?renderer=supersplat` (src/supersplatWalk.ts).
  */
+import type * as THREE from "three";
 import { effectiveBudget, type ViewerConfig } from "./config";
-import { resolveDevice } from "./device";
+import { resolveDevice, type DeviceInfo } from "./device";
 import {
   createSplatWalk,
   embeddedSpace,
@@ -18,12 +23,26 @@ import {
 } from "./embed";
 import { ExhibitLayer } from "./exhibit/layer";
 import { parseWorks } from "./exhibit/targeting";
-import { attachNavigation } from "./nav";
+import { attachNavigation, type Navigation } from "./nav";
 import { Viewer } from "./viewer";
 
 export function embeddedFailure(reason: FailureReason, message: string): void {
   console.warn(`[embed] ${reason}: ${message}`);
   tellParent({ type: FAILED_MESSAGE, reason, message });
+}
+
+/** What the walk needs from a renderer. The walk drives `camera`; the host draws the splat from it. */
+export interface WalkHost {
+  canvas: HTMLCanvasElement;
+  camera: THREE.PerspectiveCamera;
+  /** Where the debug view adds its helpers. */
+  scene: THREE.Scene;
+  /** Stop or restart walking input (the exhibit layer pauses the walk). */
+  setSuspended(suspended: boolean): void;
+  /** Called every frame, after the walk has moved the camera. */
+  onFrame(fn: (now: number) => void): void;
+  diagnostics(): { renderer: string; budget: number; activeSplats: number; models: string[]; errors: string[] };
+  dispose(): void;
 }
 
 export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: ViewerConfig): Promise<void> {
@@ -35,15 +54,21 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
     embeddedFailure("config", "The walk config names no model.");
     return;
   }
+  const device = resolveDevice(config.device);
+  config.budget = effectiveBudget(config, device);
+
+  if (config.renderer === "supersplat") {
+    // Comparison renderer: the same walk on the SuperSplat viewer (WebGPU, else WebGL2).
+    const { runSuperSplatWalk } = await import("./supersplatWalk");
+    await runSuperSplatWalk(app, ui, config, device, space);
+    return;
+  }
   // WebGPURenderer silently drops to its WebGL2 backend without WebGPU; the plan
   // falls back to the exhibition's own walk instead (?renderer=gsl-webgl opts in).
   if (config.renderer === "gsl" && !(await hasWebGpu())) {
     embeddedFailure("no-webgpu", "This browser does not offer WebGPU.");
     return;
   }
-
-  const device = resolveDevice(config.device);
-  config.budget = effectiveBudget(config, device);
 
   let viewer: Viewer;
   try {
@@ -64,9 +89,35 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
     embeddedFailure("model", viewer.errors.join("; ") || "The model did not load.");
     return;
   }
+  const v = viewer;
+  connectWalk(
+    {
+      canvas: v.renderer.domElement,
+      camera: v.camera,
+      scene: v.scene,
+      setSuspended: (s) => v.rig.setSuspended(s),
+      onFrame: (fn) => v.onFrame.push(({ now }) => fn(now)),
+      diagnostics: () => ({
+        renderer: v.rendererKind,
+        budget: v.budget,
+        activeSplats: v.activeSplats,
+        models: v.models.map((m) => m.spec.url),
+        errors: [...v.errors],
+      }),
+      dispose: () => v.dispose(),
+    },
+    nav,
+    ui,
+    config,
+    device,
+    space,
+  );
+}
 
+/** The exhibit layer and the host API on top of a renderer and its navigation; tells the host the walk is ready. */
+export function connectWalk(host: WalkHost, nav: Navigation, ui: HTMLElement, config: ViewerConfig, device: DeviceInfo, space: string): void {
   let api: ReturnType<typeof createSplatWalk> | null = null;
-  const mpu = viewer.config.navigation.metresPerUnit ?? 1;
+  const mpu = config.navigation.metresPerUnit ?? 1;
   // ?exhibitDebug=1 (the exhibition's ?walkDebug=1): fly freely through everything, drag to look, edit colliders.
   const debug = new URLSearchParams(window.location.search).get("exhibitDebug") === "1";
   const setFlying = (on: boolean) => {
@@ -76,18 +127,18 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
   };
   const exhibit = new ExhibitLayer({
     ui,
-    canvas: viewer.renderer.domElement,
-    camera: viewer.camera,
-    setSuspended: (s) => viewer.rig.setSuspended(s),
+    canvas: host.canvas,
+    camera: host.camera,
+    setSuspended: (s) => host.setSuspended(s),
     allowPointerLock: (a) => nav.setPointerLockAllowed(a),
-    metresPerUnit: viewer.config.navigation.metresPerUnit,
+    metresPerUnit: config.navigation.metresPerUnit,
     onOpenWork: (id) => api?.openWork(id),
     onReset: () => api?.reset(),
     onChange: () => api?.publish(),
     onEditWork: (edit) => api?.editWork(edit),
     debug,
     setFlying,
-    scene: viewer.scene,
+    scene: host.scene,
     eyeHeight: Math.round(nav.config.eyeHeight * mpu * 100) / 100,
     setEyeHeight: (metres) => {
       const cfg = nav.player.cfg;
@@ -97,7 +148,7 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
     },
     walkTo: (origin, direction, blockAt) => nav.walkToRay(origin, direction, blockAt),
   });
-  viewer.onFrame.push(({ now }) => exhibit.update(now));
+  host.onFrame((now) => exhibit.update(now));
   const layer = {
     setWorks: (works: unknown) => exhibit.setWorks(parseWorks(works)),
     showGuide: () => exhibit.showGuide(),
@@ -127,13 +178,9 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
       pointerLocked: () => document.pointerLockElement !== null,
     },
     diagnostics: () => ({
-      renderer: viewer.rendererKind,
+      ...host.diagnostics(),
       device: device.profile.id,
       mobile: device.mobile,
-      budget: viewer.budget,
-      activeSplats: viewer.activeSplats,
-      models: viewer.models.map((m) => m.spec.url),
-      errors: [...viewer.errors],
       collision: nav.collisionStatus,
       exhibit: exhibit.diagnostics,
     }),
@@ -141,7 +188,7 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
       stopServing();
       exhibit.dispose();
       nav.dispose();
-      viewer.dispose();
+      host.dispose();
     },
   });
   const walk = api;

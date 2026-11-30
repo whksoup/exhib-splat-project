@@ -14,8 +14,10 @@
     "deploy:static": "npx --yes wrangler deploy --config scripts/deploy.wrangler.jsonc"
   },
   "dependencies": {
+    "@playcanvas/supersplat-viewer": "1.44.0",
     "@sparkjsdev/spark": "2.3.1",
     "gaussian-splat-lite": "1.4.0",
+    "playcanvas": "2.24.3",
     "three": "0.186.1",
     "three-mesh-bvh": "0.9.15"
   },

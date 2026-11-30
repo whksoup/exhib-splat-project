@@ -42,8 +42,9 @@ export interface CameraSpec {
 export type ControlsMode = "orbit" | "fly" | "walk";
 
 /** Splat renderer: Spark (default) or Gaussian Splat Lite on WebGPU / its WebGL2 backend (src/gsl.ts). */
-export type RendererKind = "spark" | "gsl" | "gsl-webgl";
-const RENDERER_KINDS: RendererKind[] = ["spark", "gsl", "gsl-webgl"];
+/** "supersplat": the embedded walk on the SuperSplat viewer, for comparison (src/supersplatWalk.ts; embedded only, elsewhere it runs as gsl). */
+export type RendererKind = "spark" | "gsl" | "gsl-webgl" | "supersplat";
+const RENDERER_KINDS: RendererKind[] = ["spark", "gsl", "gsl-webgl", "supersplat"];
 
 /** Gaussian Splat Lite streaming settings (?gslCooldown= etc.); unset = GSL / viewer defaults. */
 export interface GslOptions {
