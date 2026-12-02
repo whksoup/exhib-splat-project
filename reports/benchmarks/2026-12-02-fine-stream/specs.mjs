@@ -16,7 +16,7 @@ const out = path.join(here, 'specs');
 fs.mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const Q = 'config=configs/oculus-fine.json&embedded=1&space=b2&fineHud=0';
-const VARIANTS = { stock: `${Q}&fine=0`, fine: Q };
+const VARIANTS = { stock: `${Q}&fine=0`, fine: Q, notess: `${Q}&fineBuild=none` };
 
 const MPU = 7.375, SPEED = 2.2 / MPU, Y = -0.167;
 const SPAWN = [-5.369, 6.973], MIMUS_VIEW = [-5.62, 7.284], CENTRE = [-2.8, 3.75];
@@ -149,7 +149,7 @@ function summarize(rec) {
 
 const results = [];
 for (let r = 0; r < RUNS; r++) {
-  for (const v of r % 2 ? ['fine', 'stock'] : ['stock', 'fine']) {
+  for (const v of (process.env.VARIANTS ?? 'stock,fine').split(',')) {
     const res = await run(v, r);
     results.push(res);
     const { samples, ...brief } = res;
@@ -164,6 +164,7 @@ const keys = {
   frameP50: (x) => x.frameMs.p50, frameP95: (x) => x.frameMs.p95, frameP99: (x) => x.frameMs.p99, framesOver50ms: (x) => x.frameMs.over50,
   gpuP50: (x) => x.gpuMs?.p50 ?? NaN, gpuP95: (x) => x.gpuMs?.p95 ?? NaN,
 };
-console.log('\nmedian over runs   stock   fine');
-for (const [k, f] of Object.entries(keys)) console.log(k.padEnd(18), String(med('stock', f)).padStart(7), String(med('fine', f)).padStart(7));
+const names = (process.env.VARIANTS ?? 'stock,fine').split(',');
+console.log('\nmedian over runs   ' + names.join('   '));
+for (const [k, f] of Object.entries(keys)) console.log(k.padEnd(18), ...names.map((n) => String(med(n, f)).padStart(7)));
 console.log(`route ${TOTAL.toFixed(1)} s, close view at ${CLOSE_AT.toFixed(1)} s`);

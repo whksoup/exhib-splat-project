@@ -51,6 +51,8 @@ interface Batch extends THREE.Object3D {
 
 interface RegionState {
   id: number;
+  /** performance.now() when the region became active (the tessellation build times from it). */
+  activatedAt: number;
   durationMs: number;
   phase: "loading" | "pulsing" | "shown";
   t0: number;
@@ -82,6 +84,8 @@ export class RegionPulse {
     public exitM: number,
     public pulseMs = PULSE_MS,
     public prefetchM = 8,
+    /** The pulse waits at least this long after a region activates (time for the triangle build). */
+    public minBuildMs = 0,
   ) {
     for (const l of leaves) (this.regions[l.region] ??= []).push(l.id);
     this.holder.name = "fine-pulse-sdfs";
@@ -145,7 +149,7 @@ export class RegionPulse {
     const near = this.regionsNear(p, this.prefetchM);
     const keep = this.regionsNear(p, this.prefetchM + this.exitM);
     for (const r of [cur, ...near])
-      if (r >= 0 && !this.active.has(r)) this.active.set(r, { id: r, durationMs: 0, phase: "loading", t0: 0, centre: new THREE.Vector2(), reach: 0 });
+      if (r >= 0 && !this.active.has(r)) this.active.set(r, { id: r, activatedAt: now, durationMs: 0, phase: "loading", t0: 0, centre: new THREE.Vector2(), reach: 0 });
     for (const [id, st] of this.active) {
       if (id === cur || keep.has(id)) continue;
       this.active.delete(id);
@@ -155,7 +159,7 @@ export class RegionPulse {
     pulseFx.active.value = 0;
     for (const st of this.active.values()) {
       const leaves = this.regions[st.id];
-      if (st.phase === "loading" && leaves.every(attached)) {
+      if (st.phase === "loading" && now - st.activatedAt >= this.minBuildMs && leaves.every(attached)) {
         st.phase = "pulsing";
         st.t0 = now;
         st.centre.set(p.x, p.z);

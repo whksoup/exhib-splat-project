@@ -118,6 +118,15 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
         v.root.add(dotsStream.group);
         const dots = new DotsLayer(dotsStream as typeof stream, () => fine.pulse, fine.opts.dotScale, fine.opts.dotOpacity, fine.opts.animSpeed);
         v.onFrame.push(() => dots.update());
+        if (fine.opts.build === "tess") {
+          // Build the space in world-space triangles from the same coarse cloud.
+          void import("./fineTess").then(({ TessLayer }) => {
+            const tess = new TessLayer(dotsStream, () => fine.pulse, config.navigation.metresPerUnit ?? 1, { animSpeed: fine.opts.animSpeed });
+            v.scene.add(tess.mesh);
+            v.onFrame.push(({ now }) => tess.update(v.camera, now));
+            (window as unknown as { fineTess: unknown }).fineTess = tess;
+          });
+        }
         (window as unknown as { fineDots: unknown }).fineDots = dots;
       }
       if (new URLSearchParams(location.search).get("fineHud") !== "0") attachFineHud(fine, ui);

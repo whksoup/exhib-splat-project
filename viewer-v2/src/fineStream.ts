@@ -59,6 +59,10 @@ export interface FineStreamOptions {
   pulseMs?: number;
   /** Region mode: start loading any region within this many metres of the visitor (0 = only the one they are in). */
   prefetchM?: number;
+  /** Region mode: build the space in world-space triangles before the splats arrive (src/fineTess.ts). */
+  build?: "tess" | "none";
+  /** Region mode, build "tess": the pulse waits at least this long (at animSpeed 1) after a region activates. */
+  minBuildMs?: number;
   /** Region mode: speed of the load-in (pulse sweep and fades); 0.5 = half speed. Durations divide by it. */
   animSpeed?: number;
   /** Region mode: splat size factor and opacity of the unloaded-space dots ("coarse"). */
@@ -83,6 +87,8 @@ const DEFAULTS: Required<FineStreamOptions> = {
   pulseMs: 600,
   animSpeed: 0.5,
   prefetchM: 8,
+  build: "tess",
+  minBuildMs: 1500,
   dotScale: 0.05,
   dotOpacity: 0.8,
   anim: "grow",
@@ -261,7 +267,7 @@ export class FineStream {
     });
     if (this.opts.mode === "region") {
       this.opts.far = "none";
-      this.pulse = new RegionPulse(this.leaves, this.metresPerUnit, this.scene, this.opts.exitM, this.opts.pulseMs / this.opts.animSpeed, this.opts.prefetchM);
+      this.pulse = new RegionPulse(this.leaves, this.metresPerUnit, this.scene, this.opts.exitM, this.opts.pulseMs / this.opts.animSpeed, this.opts.prefetchM, this.opts.build === "tess" ? this.opts.minBuildMs / this.opts.animSpeed : 0);
       this.internals.fadeDurationMs = 150 / this.opts.animSpeed;
     }
     this.setLodLists();

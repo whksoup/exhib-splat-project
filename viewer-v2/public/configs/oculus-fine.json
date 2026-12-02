@@ -62,6 +62,8 @@
     "void": "cloud",
     "animSpeed": 0.5,
     "pulseMs": 600,
-    "prefetchM": 8
+    "prefetchM": 8,
+    "build": "tess",
+    "minBuildMs": 1500
   }
 }

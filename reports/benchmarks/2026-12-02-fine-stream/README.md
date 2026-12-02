@@ -134,3 +134,20 @@ and pulses in when ready; a region stays until no longer found within prefetchM 
 spawn -> room-centre walk (32 m in 8 s): with 0 m, regions 4 and 1 finished loading 1.5 s and 1.5 s
 after the visitor entered them; with 8 m, region 4 was already shown at spawn and region 1 was shown
 1.2 s before the visitor entered it. Spawn cost: 8 files / 62 MB instead of 4 / 29 MB.
+
+## Update (ka, 2 Dec): world-space tessellation build-in (`src/fineTess.ts`, default `build: "tess"`)
+
+Each region builds in triangles before its splats arrive. Source: the coarse L2 cloud the dots stream
+already decodes (read with SplatMesh.forEachSplat). One in three splats with opacity > 0.2 becomes a
+triangle (265k in total, capped at 300k) centred on it, lying in the plane of its two largest axes,
+18-60 cm across, in its colour, grouped per leaf. When a region activates, each triangle starts after
+its floor distance at 20 m/s plus up to 0.6 s for being off to the side or behind (both divided by
+animSpeed), unfolds from its centre (spin, scale, lift off the surface) with a blue edge, then
+settles to its colour. The region's pulse now waits at least `minBuildMs` (1.5 s at speed 1, so 3 s)
+after activation; when the ring reaches a leaf its triangles fade out under the splats. One
+InstancedMesh, per-triangle data in instanced attributes, positions in the vertex shader, drawn
+before the splats with no depth write. `?fineBuild=none` turns it off.
+
+Cost on the 44 s specs walk (region mode, 1 run each): GPU 2.82 ms p50 / 3.54 p95 with triangles vs
+2.62 / 4.00 without; same bytes (199 MB, the triangles reuse loaded data); JS heap peak 1.5 GB vs
+1.25 GB (harvest temporaries). `frames/tess-*`.
