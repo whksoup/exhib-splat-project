@@ -286,6 +286,9 @@ export async function loadConfig(search = window.location.search, base?: ViewerC
           ...(fineBoxes !== undefined && { boxes: fineBoxes }),
           ...(isTreatment(q.get("fineAnim")) && { anim: q.get("fineAnim") as FineStreamOptions["anim"] }),
           ...(num(q.get("finePoints")) !== undefined && { pointScale: num(q.get("finePoints")) }),
+          ...((q.get("fineMode") === "region" || q.get("fineMode") === "radius") && { mode: q.get("fineMode") as "region" | "radius" }),
+          ...(num(q.get("fineRegionDepth")) !== undefined && { regionDepth: num(q.get("fineRegionDepth")) }),
+          ...(num(q.get("fineDots")) !== undefined && { dotScale: num(q.get("fineDots")) }),
         };
 
   return {

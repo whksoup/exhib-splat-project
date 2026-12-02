@@ -85,6 +85,7 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
     const fineOpts = config.fine;
     const v = viewer;
     const { FineStream, attachFineHud, createCoverageMask } = await import("./fineStream");
+    const { DotsLayer } = await import("./finePulse");
     const mask = createCoverageMask();
     v.coverageMask = mask;
     v.onMeshCreated = (entry) => {
@@ -93,6 +94,14 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
       const metaUrl = new URL(entry.spec.url, location.href).href;
       const fine = new FineStream(stream, metaUrl, config.navigation.metresPerUnit ?? 1, fineOpts, v.scene, mask, v.gsl!.splatRenderer);
       v.onFrame.push(({ now }) => fine.update(v.camera, now));
+      if (fine.opts.mode === "region") {
+        // Unloaded space as sparse dots: a second stream over the same model, coarsest level only.
+        const dotsStream = v.gsl!.addStream(entry.spec.url, v.camera, (msg) => v.errors.push(msg));
+        v.root.add(dotsStream.group);
+        const dots = new DotsLayer(dotsStream as typeof stream, () => fine.pulse, fine.opts.dotScale, fine.opts.dotOpacity);
+        v.onFrame.push(() => dots.update());
+        (window as unknown as { fineDots: unknown }).fineDots = dots;
+      }
       if (new URLSearchParams(location.search).get("fineHud") !== "0") attachFineHud(fine, ui);
       (window as unknown as { fineStream: unknown }).fineStream = fine;
     };

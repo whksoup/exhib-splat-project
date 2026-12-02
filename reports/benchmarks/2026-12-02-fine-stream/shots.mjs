@@ -50,6 +50,7 @@ try {
       await sleep(250);
       const st = await evaluate('window.fineStream?.stats?.() ?? null').catch(() => null);
       if (st) result.stats.push({ t: Date.now() - t0, ...st });
+      if (process.env.PROBE) result.probe = [...(result.probe ?? []), [Date.now() - t0, await evaluate(process.env.PROBE).catch((e) => String(e))]];
     }
     const img = await send('Page.captureScreenshot', { format: 'jpeg', quality: 85 });
     const file = `${name}-${String(s).padStart(2, '0')}s.jpg`;

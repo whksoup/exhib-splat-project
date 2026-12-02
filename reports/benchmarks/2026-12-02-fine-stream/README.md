@@ -93,3 +93,14 @@ the pilot adds `mesh.userData.fineScale` to it by wrapping the accumulator's pre
 runtime (node_modules untouched). Size and ripple therefore play per file (2-3 leaves) when its batch
 first appears; a leaf added later to a batch already on screen only gets the opacity fade.
 `cast.mjs` records CDP screencast frames (casts/<name>/) for checking a treatment frame by frame.
+
+## Update (ka, 2 Dec): region groups, pulse reveal, sparse dots (`src/finePulse.ts`, default)
+
+`mode: "region"`: leaves are grouped into 8 regions (LoD-tree subtrees at depth 3). The visitor is in
+the region of the tightest leaf whose floor footprint holds them; that region loads at L0, and a
+region left behind stays until the visitor is 8 m (`exitM`) from it. A region's L0 stays hidden until
+all its leaves have arrived, then a ring expands over the floor from the visitor at 14 m/s (cylinder
+SDF edit on each L0 batch), revealing splats and the floor; each leaf's dots fade as the ring passes
+its centre. Unloaded space: a second GSL stream draws every unrevealed leaf at L2 with splats at 5%
+size and 80% opacity (sparse dots). The old distance mode stays available with `?fineMode=radius`.
+`sheet.mjs` turns a cast into a contact sheet (`frames/pulse-*-sheet.png`).

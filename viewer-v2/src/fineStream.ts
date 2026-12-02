@@ -23,6 +23,7 @@
 import * as THREE from "three";
 import type { SogStreamScheduler } from "gaussian-splat-lite";
 import type { CoverageMask } from "./gsl";
+import { RegionPulse } from "./finePulse";
 import { FADE_MS, FineAnimator, installSplatScale, TREATMENTS, type Treatment } from "./fineAnim";
 
 const MASK_RES = 256;
@@ -48,6 +49,13 @@ export interface FineStreamOptions {
   far?: "none" | "sparse";
   /** Stop adding fine leaves past this many splats. */
   maxSplats?: number;
+  /** "region": load the visitor's region group with a pulse over sparse dots (src/finePulse.ts); "radius": distance bands. */
+  mode?: "region" | "radius";
+  /** Region mode: regions are LoD-tree subtrees at this depth. */
+  regionDepth?: number;
+  /** Region mode: splat size factor and opacity of the unloaded-space dots. */
+  dotScale?: number;
+  dotOpacity?: number;
   /** Load-in treatment for fine leaves (src/fineAnim.ts). */
   anim?: Treatment;
   /** Splat size factor for coarse (L2) leaves: small = sparse points. */
@@ -61,6 +69,10 @@ const DEFAULTS: Required<FineStreamOptions> = {
   exitM: 8,
   frontier: 2,
   far: "sparse",
+  mode: "region",
+  regionDepth: 3,
+  dotScale: 0.05,
+  dotOpacity: 0.8,
   anim: "grow",
   pointScale: 0.15,
   maxSplats: 8_000_000,
@@ -79,6 +91,7 @@ interface Range {
 interface LeafInfo {
   id: number;
   box: THREE.Box3;
+  region: number;
   fine: Range;
   /** The coarsest non-empty level, when it differs from L0. */
   coarse?: Range;
@@ -157,7 +170,7 @@ export class FineStream {
     private readonly metaUrl: string,
     private readonly metresPerUnit: number,
     opts: FineStreamOptions,
-    scene: THREE.Scene,
+    private readonly scene: THREE.Scene,
     private readonly mask: CoverageMask | null = null,
     splatRenderer: object | null = null,
   ) {
@@ -198,12 +211,14 @@ export class FineStream {
     const manifest = this.internals.manifest;
     if (!manifest) throw new Error("fine stream: GSL manifest missing");
     // Leaf ids follow a preorder walk of the tree (GSL parseSogLodManifest); check against the packed index.
-    const nodes: { bound: { min: number[]; max: number[] }; lods: Record<string, { file: number; count: number }> }[] = [];
-    const walk = (n: { lods?: unknown; children?: unknown[]; bound: unknown }) => {
-      if (n.lods) nodes.push(n as (typeof nodes)[number]);
-      for (const c of (n.children ?? []) as (typeof n)[]) walk(c);
+    const nodes: { bound: { min: number[]; max: number[] }; lods: Record<string, { file: number; count: number }>; region: number }[] = [];
+    let regionCount = 0;
+    const walk = (n: { lods?: unknown; children?: unknown[]; bound: unknown }, depth: number, region: number) => {
+      if (depth === this.opts.regionDepth || (region < 0 && n.lods)) region = regionCount++;
+      if (n.lods) nodes.push({ ...(n as Omit<(typeof nodes)[number], "region">), region });
+      for (const c of (n.children ?? []) as (typeof n)[]) walk(c, depth + 1, region);
     };
-    walk(meta.tree);
+    walk(meta.tree, 0, -1);
     const leafCount = manifest.leafOffsets.length - 1;
     if (nodes.length !== leafCount) throw new Error(`fine stream: ${nodes.length} leaves in JSON, ${leafCount} in GSL`);
     this.leaves = nodes.map((n, id) => {
@@ -220,6 +235,7 @@ export class FineStream {
       const leaf: LeafInfo = {
         id,
         box,
+        region: n.region,
         fine,
         ...(coarse && coarse !== fine && { coarse }),
         fineFile: fine.file,
@@ -231,6 +247,11 @@ export class FineStream {
       this.boxGroup.add(leaf.helper);
       return leaf;
     });
+    if (this.opts.mode === "region") {
+      this.opts.far = "none";
+      this.pulse = new RegionPulse(this.leaves, this.metresPerUnit, this.scene, this.opts.exitM);
+      this.internals.fadeDurationMs = 150;
+    }
     this.setLodLists();
     if (this.mask) {
       const b = new THREE.Box3();
@@ -239,7 +260,13 @@ export class FineStream {
       this.mask.size.set(b.max.x - b.min.x, b.max.z - b.min.z);
     }
     this.ready = true;
+    this.resolveReady();
   }
+
+  /** Region mode only, once the leaves are known. */
+  pulse?: RegionPulse;
+  private resolveReady!: () => void;
+  readonly whenReady = new Promise<void>((r) => (this.resolveReady = r));
 
   /**
    * What GSL believes each leaf's levels are. With only [L0], its cold-start
@@ -295,6 +322,17 @@ export class FineStream {
   }
 
   private animate(now: number): void {
+    if (this.pulse) {
+      const pulse = this.pulse;
+      pulse.exitM = this.opts.exitM;
+      pulse.update(this.camPos, now, (id) => this.internals.leaves.get(id)?.current?.range.level === 0);
+      const l0: { batch: object; leafIds: number[] }[] = [];
+      this.internals.chunks.forEach((chunk, file) => {
+        if (chunk.batch && (this.fileLevel.get(file) ?? 0) === 0) l0.push({ batch: chunk.batch, leafIds: this.leaves.filter((l) => l.fine.file === file).map((l) => l.id) });
+      });
+      pulse.applyEdits(l0);
+      return;
+    }
     const batches: { batch: object; level: number; boxes: THREE.Box3[] }[] = [];
     this.internals.chunks.forEach((chunk, file) => {
       if (!chunk.batch) return;
@@ -319,7 +357,13 @@ export class FineStream {
     const fine = new Set<number>();
     const pendingFiles = new Set<number>();
     let splats = 0;
-    for (const leaf of now < this.replayUntil ? [] : near) {
+    if (this.pulse) {
+      for (const id of this.pulse.wanted(this.camPos)) {
+        sel.push(id, this.fineOrdinal(this.leaves[id]));
+        fine.add(id);
+      }
+    }
+    for (const leaf of this.pulse || now < this.replayUntil ? [] : near) {
       if (splats + leaf.fineCount > maxSplats) continue;
       if (!this.fileReady(leaf.fineFile) && !this.drawsLevel(leaf, 0)) {
         // A new file: only `frontier` of them may be outstanding, so detail grows outwards.
@@ -355,11 +399,24 @@ export class FineStream {
   private updateMask(): void {
     const mask = this.mask;
     if (!mask) return;
+    const data = (mask.texture.image as { data: Uint8Array }).data;
+    if (this.pulse) {
+      const cov = this.pulse.coverage();
+      if (cov.key === this.maskKey) return;
+      this.maskKey = cov.key;
+      for (let z = 0; z < MASK_RES; z++)
+        for (let x = 0; x < MASK_RES; x++) {
+          const wx = mask.min.x + ((x + 0.5) / MASK_RES) * mask.size.x;
+          const wz = mask.min.y + ((z + 0.5) / MASK_RES) * mask.size.y;
+          data[(z * MASK_RES + x) * 4] = cov.covered(wx, wz) ? 255 : 0;
+        }
+      mask.texture.needsUpdate = true;
+      return;
+    }
     const drawn = this.leaves.filter((l) => this.drawsLevel(l, 0));
     const key = drawn.map((l) => l.id).join(",");
     if (key === this.maskKey) return;
     this.maskKey = key;
-    const data = (mask.texture.image as { data: Uint8Array }).data;
     data.fill(0);
     const px = (v: number, min: number, size: number) => Math.round(((v - min) / size) * MASK_RES);
     for (const l of drawn) {
@@ -479,7 +536,9 @@ export function attachFineHud(fine: FineStream, ui: HTMLElement): () => void {
       `\nfiles        ${s.filesResident} resident, ${s.filesLoading} loading\n` +
       `requests     ${s.requests} (${s.aborted} cancelled, ${s.coarseRequests} L1/L2)   ${s.downloadedMB.toFixed(1)} MB\n` +
       `chunk ready  ${s.medianChunkMs === null ? "-" : `${Math.round(s.medianChunkMs)} ms median`}   splats ${(s.visibleSplats / 1e6).toFixed(2)}M\n` +
-      `load-in      ${s.anim}\n` +
+      (fine.pulse
+        ? `region       ${fine.pulse.current} (${fine.pulse.phase(fine.pulse.current)}), ${fine.pulse.revealed.size} leaves revealed\n`
+        : `load-in      ${s.anim}\n`) +
       `[ ] radius   \\ far sparse/none   N load-in   R replay   B leaf boxes`;
   }, 250);
   return () => {

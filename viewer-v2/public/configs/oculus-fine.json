@@ -54,6 +54,10 @@
     "far": "sparse",
     "boxes": false,
     "anim": "grow",
-    "pointScale": 0.15
+    "pointScale": 0.15,
+    "mode": "region",
+    "regionDepth": 3,
+    "dotScale": 0.05,
+    "dotOpacity": 0.8
   }
 }
