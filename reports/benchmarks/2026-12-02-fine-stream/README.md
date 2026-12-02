@@ -123,3 +123,6 @@ Unloaded space shows the coarse point cloud of every unrevealed leaf (walls, col
 second stream at 5% splat size, 80% opacity) together with the floor grid restyled to match it
 (1.5 m spacing, 3.5 cm points, neutral grey-white at 55%, a gentler bob), over the dark blue void.
 `?fineVoid=grid` / `coarse` give either layer alone. `frames/cloud-*.{jpg,png}`.
+
+Load-in speed: `animSpeed` (`?fineAnimSpeed=`, default 0.5 since ka asked for half speed) divides the pulse
+sweep (600 ms at speed 1, so 1.2 s), the L0 fade (150 ms -> 300 ms) and the point-cloud fade (350 ms -> 700 ms).

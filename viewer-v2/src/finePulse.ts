@@ -304,10 +304,11 @@ export class DotsLayer {
     private readonly pulse: () => RegionPulse | undefined,
     public dotScale: number,
     public dotOpacity: number,
+    animSpeed = 1,
   ) {
     this.internals = stream as unknown as DotsInternals;
     this.internals.loader.selectLod = async () => this.selection;
-    this.internals.fadeDurationMs = 350;
+    this.internals.fadeDurationMs = 350 / animSpeed;
     void stream.initialized.then(() => {
       const m = this.internals.manifest!;
       this.leafCount = m.leafOffsets.length - 1;

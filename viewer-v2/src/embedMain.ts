@@ -116,7 +116,7 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
         // Unloaded space as sparse dots: a second stream over the same model, coarsest level only.
         const dotsStream = v.gsl!.addStream(entry.spec.url, v.camera, (msg) => v.errors.push(msg));
         v.root.add(dotsStream.group);
-        const dots = new DotsLayer(dotsStream as typeof stream, () => fine.pulse, fine.opts.dotScale, fine.opts.dotOpacity);
+        const dots = new DotsLayer(dotsStream as typeof stream, () => fine.pulse, fine.opts.dotScale, fine.opts.dotOpacity, fine.opts.animSpeed);
         v.onFrame.push(() => dots.update());
         (window as unknown as { fineDots: unknown }).fineDots = dots;
       }

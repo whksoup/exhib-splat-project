@@ -55,8 +55,10 @@ export interface FineStreamOptions {
   regionDepth?: number;
   /** Region mode, unloaded space: "cloud" = the coarse point cloud plus a matching floor grid over a dark void; "grid" = floor grid only; "coarse" = point cloud only. */
   void?: "cloud" | "grid" | "coarse";
-  /** Region mode: how long the reveal ring takes to sweep a region. */
+  /** Region mode: how long the reveal ring takes to sweep a region, at animSpeed 1. */
   pulseMs?: number;
+  /** Region mode: speed of the load-in (pulse sweep and fades); 0.5 = half speed. Durations divide by it. */
+  animSpeed?: number;
   /** Region mode: splat size factor and opacity of the unloaded-space dots ("coarse"). */
   dotScale?: number;
   dotOpacity?: number;
@@ -77,6 +79,7 @@ const DEFAULTS: Required<FineStreamOptions> = {
   regionDepth: 3,
   void: "cloud",
   pulseMs: 600,
+  animSpeed: 0.5,
   dotScale: 0.05,
   dotOpacity: 0.8,
   anim: "grow",
@@ -255,8 +258,8 @@ export class FineStream {
     });
     if (this.opts.mode === "region") {
       this.opts.far = "none";
-      this.pulse = new RegionPulse(this.leaves, this.metresPerUnit, this.scene, this.opts.exitM, this.opts.pulseMs);
-      this.internals.fadeDurationMs = 150;
+      this.pulse = new RegionPulse(this.leaves, this.metresPerUnit, this.scene, this.opts.exitM, this.opts.pulseMs / this.opts.animSpeed);
+      this.internals.fadeDurationMs = 150 / this.opts.animSpeed;
     }
     this.setLodLists();
     if (this.mask) {

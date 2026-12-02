@@ -59,6 +59,8 @@
     "regionDepth": 3,
     "dotScale": 0.05,
     "dotOpacity": 0.8,
-    "void": "cloud"
+    "void": "cloud",
+    "animSpeed": 0.5,
+    "pulseMs": 600
   }
 }
