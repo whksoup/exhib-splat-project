@@ -92,6 +92,20 @@ export class RegionPulse {
     scene.add(this.holder);
   }
 
+  /** Blue shimmer on the reveal edge (splats, floor and grid). */
+  shimmer = true;
+
+  regionOfLeaf(leaf: number): number {
+    return this.leaves[leaf]?.region ?? -1;
+  }
+
+  /** Forget every region, so the current ones load in again (from cache) and their build and pulse replay. */
+  replay(): void {
+    for (const st of this.active.values()) for (const sdf of [st.ring, st.glowOuter, st.glowInner]) sdf?.removeFromParent();
+    this.active.clear();
+    this.revealed.clear();
+  }
+
   /** The region of the tightest leaf whose floor footprint holds the point, else the nearest leaf's. */
   regionAt(p: THREE.Vector3): number {
     let best = -1;
@@ -201,7 +215,7 @@ export class RegionPulse {
       pulseFx.centre.value.set(st.centre.x, st.centre.y);
       pulseFx.radius.value = r;
       pulseFx.width.value = w;
-      pulseFx.active.value = 1;
+      pulseFx.active.value = this.shimmer ? 1 : 0;
       // A leaf counts as reached when the ring passes its footprint centre (leaf boxes overlap a lot).
       const c = new THREE.Vector3();
       for (const id of leaves) {
@@ -227,8 +241,10 @@ export class RegionPulse {
       for (const st of this.active.values())
         if (st.ring && leafIds.some((id) => this.leaves[id].region === st.id)) {
           rings.push(st.ring);
-          glowOut.push(st.glowOuter!);
-          glowIn.push(st.glowInner!);
+          if (this.shimmer) {
+            glowOut.push(st.glowOuter!);
+            glowIn.push(st.glowInner!);
+          }
         }
       // Boxes only for leaves of finished regions: during a pulse the ring alone decides.
       const shownHere = leafIds.filter((id) => this.active.get(this.leaves[id].region)?.phase === "shown");
@@ -242,7 +258,7 @@ export class RegionPulse {
         }
         continue;
       }
-      const key = shownHere.join(",") + "|" + rings.map((r) => r.id).join(",");
+      const key = shownHere.join(",") + "|" + rings.map((r) => r.id).join(",") + (this.shimmer ? "|s" : "");
       if (prev && prev.key === key) continue;
       const sdfs = [...shownHere.map((id) => this.box(id)), ...rings];
       // An empty union would show everything: hide with a zero-size box far away instead.
@@ -344,6 +360,10 @@ export class DotsLayer {
       }
       this.ready = true;
     });
+  }
+
+  setAnimSpeed(s: number): void {
+    this.internals.fadeDurationMs = 350 / s;
   }
 
   update(): void {

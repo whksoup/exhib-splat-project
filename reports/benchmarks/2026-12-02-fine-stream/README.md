@@ -151,3 +151,17 @@ before the splats with no depth write. `?fineBuild=none` turns it off.
 Cost on the 44 s specs walk (region mode, 1 run each): GPU 2.82 ms p50 / 3.54 p95 with triangles vs
 2.62 / 4.00 without; same bytes (199 MB, the triangles reuse loaded data); JS heap peak 1.5 GB vs
 1.25 GB (harvest temporaries). `frames/tess-*`.
+
+## Update (ka, 2 Dec): P debug panel, triangles between real cloud points, pulse and triangles separated
+
+- Triangles now connect real cloud points: from a seed, two neighbours roughly `spanM` away (and
+  `spanM` from each other), found with a spatial hash per leaf, colour = mean of the three. Leaf
+  points (opacity > 0.2, ~795k) are cached once, so changing the span or count rebuilds instantly.
+  A larger span draws between farther-apart points (bigger triangles, more closed surfaces).
+- P opens a debug panel (`src/fineDebug.ts`, controls in embedMain `fineControls`): replay load-in;
+  load-in speed, pulse sweep, minimum build before the pulse; blue shimmer on/off (independent of the
+  triangles); triangles on/off, blue triangle edges, span, count, build front speed, delay behind,
+  unfold time, opacity; point cloud dot size/opacity, floor grid on/off; look-ahead and keep-loaded
+  distances. Values are live, not saved.
+- `RegionPulse.replay()` forgets all regions so the current ones load in again from cache.
+`frames/debug-panel.jpg`, `frames/tess-span-1.2m-sheet.png` (replay with 1.2 m span, shimmer off).

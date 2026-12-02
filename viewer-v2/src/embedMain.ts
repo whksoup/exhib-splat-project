@@ -95,6 +95,8 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
       const fine = new FineStream(stream, metaUrl, config.navigation.metresPerUnit ?? 1, fineOpts, v.scene, mask, v.gsl!.splatRenderer);
       v.onFrame.push(({ now }) => fine.update(v.camera, now));
       const cloud = fine.opts.void === "cloud";
+      const ctl: { grid?: THREE.Object3D; dots?: InstanceType<typeof DotsLayer>; tess?: import("./fineTess").TessLayer } = {};
+      const tessReady = fine.opts.mode === "region" && (fine.opts.void === "coarse" || cloud) ? import("./fineTess") : null;
       if (fine.opts.mode === "region" && (fine.opts.void === "grid" || cloud)) {
         // Unloaded space as a dark blue void with a bobbing point grid on the floor plane.
         const mpu = config.navigation.metresPerUnit ?? 1;
@@ -110,6 +112,7 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
             mask,
           );
           v.scene.add(grid);
+          ctl.grid = grid;
         });
       }
       if (fine.opts.mode === "region" && (fine.opts.void === "coarse" || cloud)) {
@@ -118,10 +121,12 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
         v.root.add(dotsStream.group);
         const dots = new DotsLayer(dotsStream as typeof stream, () => fine.pulse, fine.opts.dotScale, fine.opts.dotOpacity, fine.opts.animSpeed);
         v.onFrame.push(() => dots.update());
-        if (fine.opts.build === "tess") {
-          // Build the space in world-space triangles from the same coarse cloud.
-          void import("./fineTess").then(({ TessLayer }) => {
-            const tess = new TessLayer(dotsStream, () => fine.pulse, config.navigation.metresPerUnit ?? 1, { animSpeed: fine.opts.animSpeed });
+        ctl.dots = dots;
+        {
+          // Build the space in world-space triangles from the same coarse cloud (off: fineBuild=none, or the P panel).
+          void tessReady!.then(({ TessLayer }) => {
+            const tess = new TessLayer(dotsStream, () => fine.pulse, config.navigation.metresPerUnit ?? 1, { animSpeed: fine.opts.animSpeed, enabled: fine.opts.build === "tess" });
+            ctl.tess = tess;
             v.scene.add(tess.mesh);
             v.onFrame.push(({ now }) => tess.update(v.camera, now));
             (window as unknown as { fineTess: unknown }).fineTess = tess;
@@ -130,6 +135,10 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
         (window as unknown as { fineDots: unknown }).fineDots = dots;
       }
       if (new URLSearchParams(location.search).get("fineHud") !== "0") attachFineHud(fine, ui);
+      if (fine.opts.mode === "region")
+        void Promise.all([fine.whenReady, tessReady, import("./fineDebug")]).then(([, , { attachDebugPanel }]) =>
+          attachDebugPanel(ui, fineControls(fine, ctl)),
+        );
       (window as unknown as { fineStream: unknown }).fineStream = fine;
     };
   }
@@ -266,4 +275,46 @@ export function connectWalk(host: WalkHost, nav: Navigation, ui: HTMLElement, co
   const stopServing = window.parent !== window ? serveOverMessages(walk, window.parent) : () => {};
   (window as unknown as { splatWalk: typeof walk }).splatWalk = walk;
   tellParent({ type: READY_MESSAGE });
+}
+
+/** The P panel's controls for the fine-streaming pilot (region mode). */
+function fineControls(
+  fine: import("./fineStream").FineStream,
+  ctl: { grid?: THREE.Object3D; dots?: import("./finePulse").DotsLayer; tess?: import("./fineTess").TessLayer },
+): import("./fineDebug").Control[] {
+  const o = fine.opts;
+  const pulse = fine.pulse!;
+  const tp = () => ctl.tess?.params;
+  return [
+    { kind: "button", label: "Replay load-in", run: () => pulse.replay() },
+    { kind: "heading", label: "Timing" },
+    {
+      kind: "range", label: "Load-in speed", min: 0.1, max: 2, step: 0.05, get: () => o.animSpeed,
+      set: (s) => {
+        fine.setAnimSpeed(s);
+        ctl.dots?.setAnimSpeed(s);
+        if (tp()) tp()!.animSpeed = s;
+      },
+    },
+    { kind: "range", label: "Pulse sweep (at speed 1)", min: 100, max: 3000, step: 50, unit: " ms", get: () => o.pulseMs, set: (v) => ((o.pulseMs = v), fine.setAnimSpeed(o.animSpeed)) },
+    { kind: "range", label: "Min build before pulse (speed 1)", min: 0, max: 5000, step: 100, unit: " ms", get: () => o.minBuildMs, set: (v) => ((o.minBuildMs = v), fine.setAnimSpeed(o.animSpeed)) },
+    { kind: "heading", label: "Blue pulse" },
+    { kind: "toggle", label: "Blue shimmer on the reveal edge", get: () => pulse.shimmer, set: (v) => (pulse.shimmer = v) },
+    { kind: "heading", label: "Triangles" },
+    { kind: "toggle", label: "Build in triangles", get: () => tp()?.enabled ?? false, set: (v) => (tp() && (tp()!.enabled = v), fine.setBuildEnabled(v)) },
+    { kind: "toggle", label: "Blue triangle edges", get: () => tp()?.blueEdge ?? false, set: (v) => tp() && (tp()!.blueEdge = v) },
+    { kind: "range", label: "Triangle span (point spacing)", min: 0.15, max: 2.5, step: 0.05, unit: " m", get: () => tp()?.spanM ?? 0, set: (v) => tp() && (tp()!.spanM = v) },
+    { kind: "range", label: "Triangle count", min: 20000, max: 400000, step: 10000, get: () => tp()?.targetTriangles ?? 0, set: (v) => tp() && (tp()!.targetTriangles = v) },
+    { kind: "range", label: "Build front speed", min: 2, max: 60, step: 1, unit: " m/s", get: () => tp()?.buildSpeedM ?? 0, set: (v) => tp() && (tp()!.buildSpeedM = v) },
+    { kind: "range", label: "Delay behind you", min: 0, max: 3, step: 0.05, unit: " s", get: () => tp()?.behindS ?? 0, set: (v) => tp() && (tp()!.behindS = v) },
+    { kind: "range", label: "Unfold time", min: 0.05, max: 2, step: 0.05, unit: " s", get: () => tp()?.unfoldS ?? 0, set: (v) => tp() && (tp()!.unfoldS = v) },
+    { kind: "range", label: "Triangle opacity", min: 0.1, max: 1, step: 0.05, get: () => tp()?.opacity ?? 0, set: (v) => tp() && (tp()!.opacity = v) },
+    { kind: "heading", label: "Unloaded space" },
+    { kind: "range", label: "Point cloud dot size", min: 0.01, max: 0.5, step: 0.01, get: () => ctl.dots?.dotScale ?? 0, set: (v) => ctl.dots && (ctl.dots.dotScale = v) },
+    { kind: "range", label: "Point cloud opacity", min: 0, max: 1, step: 0.05, get: () => ctl.dots?.dotOpacity ?? 0, set: (v) => ctl.dots && (ctl.dots.dotOpacity = v) },
+    { kind: "toggle", label: "Floor point grid", get: () => ctl.grid?.visible ?? false, set: (v) => ctl.grid && (ctl.grid.visible = v) },
+    { kind: "heading", label: "Regions" },
+    { kind: "range", label: "Look-ahead", min: 0, max: 30, step: 1, unit: " m", get: () => o.prefetchM, set: (v) => (o.prefetchM = v) },
+    { kind: "range", label: "Keep loaded until", min: 1, max: 30, step: 1, unit: " m", get: () => o.exitM, set: (v) => (o.exitM = v) },
+  ];
 }

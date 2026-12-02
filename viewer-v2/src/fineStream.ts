@@ -281,6 +281,21 @@ export class FineStream {
     this.resolveReady();
   }
 
+  /** Region mode: change the load-in speed live (pulse sweep, minimum build time, L0 fade). */
+  setAnimSpeed(s: number): void {
+    this.opts.animSpeed = s;
+    if (!this.pulse) return;
+    this.pulse.pulseMs = this.opts.pulseMs / s;
+    this.setBuildEnabled(this.opts.build === "tess");
+    this.internals.fadeDurationMs = 150 / s;
+  }
+
+  /** Region mode: whether the pulse waits for the triangle build (minBuildMs). */
+  setBuildEnabled(on: boolean): void {
+    this.opts.build = on ? "tess" : "none";
+    if (this.pulse) this.pulse.minBuildMs = on ? this.opts.minBuildMs / this.opts.animSpeed : 0;
+  }
+
   /** Region mode only, once the leaves are known. */
   pulse?: RegionPulse;
   private resolveReady!: () => void;

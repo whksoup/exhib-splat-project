@@ -45,7 +45,9 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
   t0 = Date.now();
   await send('Page.navigate', { url });
+  let acted = false;
   for (const s of times) {
+    if (process.env.ACTION && !acted && s >= Number(process.env.ACTION_AT ?? 0)) { acted = true; await evaluate(process.env.ACTION).catch(() => null); }
     while (Date.now() - t0 < s * 1000) {
       await sleep(250);
       const st = await evaluate('window.fineStream?.stats?.() ?? null').catch(() => null);

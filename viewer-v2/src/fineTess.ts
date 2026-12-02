@@ -1,19 +1,22 @@
 /**
  * Tessellation build-in (fine-streaming pilot, region mode): the space is built out in front of the
- * visitor in small world-space triangles before the full-detail splats take over.
+ * visitor in world-space triangles before the full-detail splats take over.
  *
- * Source: the coarse (L2) point cloud the dots layer already decodes. Each kept splat becomes one
- * triangle centred on it, lying in the plane of its two largest axes (so it sits on the wall or floor
- * it came from), sized from those axes, in the splat's colour. Triangles are grouped per leaf.
+ * Source: the coarse (L2) point cloud the dots layer already decodes (SplatMesh.forEachSplat). Each
+ * leaf's usable points (opacity > 0.2) are cached once. Triangles connect real cloud points: from a
+ * seed point, two neighbours roughly `spanM` away (and roughly `spanM` from each other), so the
+ * triangles lie on the captured surfaces and a larger span draws between farther-apart points.
+ * Colour: the three points' mean. Seeds are thinned so the total stays near `targetTriangles`.
  *
- * Timing (per region, when it becomes active): each triangle starts after a delay from its floor
- * distance to the visitor (buildSpeedM) plus a penalty for its angle away from the view direction, so
- * the build fans out ahead of the visitor first. It unfolds from its centre (spin, scale, a lift off
- * the surface) with a blue edge, then settles to its colour. When the region's pulse ring reaches a
- * leaf, that leaf's triangles fade out as the splats arrive. Leaving a region hides its triangles.
+ * Timing (per region, when it becomes active): each triangle starts after its floor distance at
+ * `buildSpeedM` plus up to `behindS` for being off to the side or behind, so the build fans out ahead
+ * of the visitor. It unfolds from its centroid (spin about its normal, scale, a lift off the surface),
+ * optionally with a blue edge, then settles to its colour. When the region's pulse reaches a leaf, that
+ * leaf's triangles fade out as the splats arrive. Leaving a region hides its triangles.
  *
- * One InstancedMesh; all per-triangle data in instanced attributes, positions computed in the vertex
- * shader; drawn before the splats with no depth write, so arriving splats cover it.
+ * One InstancedMesh; per-triangle corners, colour and times in instanced attributes, positions in the
+ * vertex shader; drawn before the splats with no depth write. Everything in `params` is live
+ * (the debug panel, P); changing `spanM` or `targetTriangles` rebuilds the triangles.
  */
 import * as THREE from "three";
 import { MeshBasicNodeMaterial } from "three/webgpu";
@@ -25,7 +28,6 @@ import {
   instancedDynamicBufferAttribute,
   min,
   mix,
-  positionGeometry,
   sin,
   smoothstep,
   step,
@@ -40,33 +42,42 @@ const FAR = 1e9;
 const v3 = (n: unknown) => n as ReturnType<typeof vec3>;
 const v2 = (n: unknown) => n as ReturnType<typeof vec2>;
 
-export interface TessOptions {
-  /** Keep at most this many triangles in total (the cloud is thinned evenly). */
-  maxTriangles: number;
-  /** Build front speed over the floor, metres per second (at animSpeed 1). */
+export interface TessParams {
+  /** Draw the triangle build at all. */
+  enabled: boolean;
+  /** Distance between the points a triangle connects, metres. */
+  spanM: number;
+  /** Rough total triangle count (seeds are thinned to it). */
+  targetTriangles: number;
+  /** Build front speed over the floor, metres per second (divided into delays with animSpeed). */
   buildSpeedM: number;
-  /** Extra delay for triangles behind the visitor, seconds (scaled by 1 - cos angle / 2). */
+  /** Extra delay for triangles behind the visitor, seconds. */
   behindS: number;
   /** One triangle's unfold time, seconds. */
   unfoldS: number;
   /** Fade-out time once the splats arrive, seconds. */
   fadeS: number;
-  /** Triangle edge length limits, metres. */
-  minSizeM: number;
-  maxSizeM: number;
+  /** Blue edge while a triangle builds. */
+  blueEdge: boolean;
+  /** Opacity of the settled triangles. */
+  opacity: number;
   animSpeed: number;
 }
 
-export const TESS_DEFAULTS: TessOptions = {
-  maxTriangles: 300_000,
+export const TESS_DEFAULTS: TessParams = {
+  enabled: true,
+  spanM: 0.4,
+  targetTriangles: 250_000,
   buildSpeedM: 20,
   behindS: 0.6,
   unfoldS: 0.45,
   fadeS: 0.5,
-  minSizeM: 0.18,
-  maxSizeM: 0.6,
+  blueEdge: true,
+  opacity: 0.95,
   animSpeed: 1,
 };
+
+const CAPACITY = 400_000;
 
 /** The parts of the dots stream's GSL scheduler we read (GSL 1.4.0). */
 interface DotsInternals {
@@ -79,84 +90,89 @@ interface SplatSource {
   forEachSplat(cb: (i: number, c: THREE.Vector3, s: THREE.Vector3, q: THREE.Quaternion, o: number, col: THREE.Color) => void): void;
 }
 
+interface LeafPoints {
+  pos: Float32Array;
+  col: Float32Array;
+  n: number;
+}
+
 interface LeafBlock {
   offset: number;
   count: number;
-  /** Region activation this block was last timed for (so a re-entry re-times it). */
+  /** Region activation this block was last timed for; -1 = hidden. */
   timedFor: number;
   revealed: boolean;
 }
 
 export class TessLayer {
   readonly mesh: THREE.InstancedMesh;
-  private readonly opts: TessOptions;
-  private readonly cap: number;
+  readonly params: TessParams;
   private used = 0;
-  private readonly centre: THREE.InstancedBufferAttribute;
-  private readonly axisU: THREE.InstancedBufferAttribute;
-  private readonly axisV: THREE.InstancedBufferAttribute;
+  private readonly cornerA: THREE.InstancedBufferAttribute;
+  private readonly cornerB: THREE.InstancedBufferAttribute;
+  private readonly cornerC: THREE.InstancedBufferAttribute;
   private readonly color: THREE.InstancedBufferAttribute;
   /** x: start time, y: fade-out time (seconds, layer clock). */
   private readonly times: THREE.InstancedBufferAttribute;
+  private readonly points = new Map<number, LeafPoints>();
   private readonly blocks = new Map<number, LeafBlock>();
   private readonly nowU = uniform(0);
+  private readonly unfoldU = uniform(0.45);
+  private readonly fadeU = uniform(0.5);
+  private readonly edgeU = uniform(1);
+  private readonly opacityU = uniform(0.95);
   private readonly t0 = performance.now();
   private lastHarvest = 0;
-  /** Keep 1 in `stride` usable splats. */
-  private stride = 3;
+  private builtFor = "";
+  private totalPoints = 0;
 
   constructor(
     private readonly dots: object,
     private readonly pulse: () => RegionPulse | undefined,
     private readonly metresPerUnit: number,
-    opts: Partial<TessOptions> = {},
+    params: Partial<TessParams> = {},
   ) {
-    this.opts = { ...TESS_DEFAULTS, ...opts };
-    this.cap = this.opts.maxTriangles;
-    const mk = (n: number) => new THREE.InstancedBufferAttribute(new Float32Array(this.cap * n), n).setUsage(THREE.DynamicDrawUsage);
-    this.centre = mk(3);
-    this.axisU = mk(3);
-    this.axisV = mk(3);
+    this.params = { ...TESS_DEFAULTS, ...params };
+    const mk = (n: number) => new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * n), n).setUsage(THREE.DynamicDrawUsage);
+    this.cornerA = mk(3);
+    this.cornerB = mk(3);
+    this.cornerC = mk(3);
     this.color = mk(3);
     this.times = mk(2);
     (this.times.array as Float32Array).fill(FAR);
 
-    // One equilateral triangle, unit edge, centred on its centroid; barycentrics for the edge glow.
+    // A triangle whose corners are picked by barycentric weights in the shader.
     const geo = new THREE.BufferGeometry();
-    const h = Math.sqrt(3) / 2;
-    geo.setAttribute("position", new THREE.Float32BufferAttribute([-0.5, -h / 3, 0, 0.5, -h / 3, 0, 0, (2 * h) / 3, 0], 3));
+    geo.setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3));
     geo.setAttribute("bary", new THREE.Float32BufferAttribute([1, 0, 0, 0, 1, 0, 0, 0, 1], 3));
 
-    const s = this.opts.animSpeed;
-    const unfold = float(this.opts.unfoldS / s);
-    const fade = float(this.opts.fadeS / s);
-    const aC = v3(instancedDynamicBufferAttribute(this.centre, "vec3"));
-    const aU = v3(instancedDynamicBufferAttribute(this.axisU, "vec3"));
-    const aV = v3(instancedDynamicBufferAttribute(this.axisV, "vec3"));
+    const A = v3(instancedDynamicBufferAttribute(this.cornerA, "vec3"));
+    const B = v3(instancedDynamicBufferAttribute(this.cornerB, "vec3"));
+    const C = v3(instancedDynamicBufferAttribute(this.cornerC, "vec3"));
     const aCol = v3(instancedDynamicBufferAttribute(this.color, "vec3"));
     const aT = v2(instancedDynamicBufferAttribute(this.times, "vec2"));
+    const bary = v3(attribute("bary", "vec3"));
     const age = this.nowU.sub(aT.x);
-    const p = clamp(age.div(unfold), 0, 1);
+    const p = clamp(age.div(this.unfoldU), 0, 1);
     const e = smoothstep(float(0), float(1), p);
-    const spin = float(1).sub(e).mul(2.4);
-    const lx = positionGeometry.x;
-    const ly = positionGeometry.y;
-    const rx = lx.mul(cos(spin)).sub(ly.mul(sin(spin)));
-    const ry = lx.mul(sin(spin)).add(ly.mul(cos(spin)));
-    const normal = aU.cross(aV).normalize();
+    const centroid = A.add(B).add(C).div(3);
+    const corner = A.mul(bary.x).add(B.mul(bary.y)).add(C.mul(bary.z));
+    const normal = B.sub(A).cross(C.sub(A)).normalize();
+    // Rodrigues rotation of the corner offset about the normal (the spin), then scale and lift.
+    const off = corner.sub(centroid);
+    const th = float(1).sub(e).mul(2.4);
+    const rot = off.mul(cos(th)).add(normal.cross(off).mul(sin(th))).add(normal.mul(normal.dot(off)).mul(float(1).sub(cos(th))));
     const lift = float(0.35 / metresPerUnit);
     const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
-    mat.positionNode = aC.add(aU.mul(rx).add(aV.mul(ry)).mul(e)).add(normal.mul(float(1).sub(e)).mul(lift));
-    const bary = v3(attribute("bary", "vec3"));
+    mat.positionNode = centroid.add(rot.mul(e)).add(normal.mul(float(1).sub(e)).mul(lift));
     const edge = float(1).sub(smoothstep(float(0.02), float(0.14), min(bary.x, min(bary.y, bary.z))));
-    // Edge glow while building, fading out over ~2 unfold times; the whole triangle starts blue.
-    const settle = float(1).sub(smoothstep(unfold, unfold.mul(3), age));
-    const glow = clamp(edge.mul(settle).add(float(1).sub(p).mul(0.7)), 0, 1);
+    const settle = float(1).sub(smoothstep(this.unfoldU, this.unfoldU.mul(3), age));
+    const glow = clamp(edge.mul(settle).add(float(1).sub(p).mul(0.7)), 0, 1).mul(this.edgeU);
     mat.colorNode = mix(aCol, vec3(0.35, 0.7, 1.6), glow);
-    const out = float(1).sub(clamp(this.nowU.sub(aT.y).div(fade), 0, 1));
-    mat.opacityNode = step(aT.x, this.nowU).mul(out).mul(0.95);
+    const out = float(1).sub(clamp(this.nowU.sub(aT.y).div(this.fadeU), 0, 1));
+    mat.opacityNode = step(aT.x, this.nowU).mul(out).mul(this.opacityU);
 
-    this.mesh = new THREE.InstancedMesh(geo, mat, this.cap);
+    this.mesh = new THREE.InstancedMesh(geo, mat, CAPACITY);
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = -1;
@@ -167,23 +183,32 @@ export class TessLayer {
     return (now - this.t0) / 1000;
   }
 
-  /** Every frame: harvest newly decoded leaves, time regions that became active, fade revealed leaves. */
+  /** Every frame: apply live params, cache newly decoded leaves, (re)build, time active regions, fade revealed leaves. */
   update(camera: THREE.Camera, now: number): void {
+    const P = this.params;
     this.nowU.value = this.nowS(now);
+    this.unfoldU.value = P.unfoldS / P.animSpeed;
+    this.fadeU.value = P.fadeS / P.animSpeed;
+    this.edgeU.value = P.blueEdge ? 1 : 0;
+    this.opacityU.value = P.opacity;
+    this.mesh.visible = P.enabled;
     const pulse = this.pulse();
     if (!pulse) return;
     if (now - this.lastHarvest > 250) {
       this.lastHarvest = now;
-      this.harvest();
+      const added = this.harvest();
+      const key = `${P.spanM}|${P.targetTriangles}`;
+      if (key !== this.builtFor) {
+        this.builtFor = key;
+        this.rebuild(pulse, false);
+      } else if (added) this.rebuild(pulse, true);
     }
     const cam = camera.getWorldPosition(new THREE.Vector3());
     const dir = camera.getWorldDirection(new THREE.Vector3());
-    const active = (pulse as unknown as { active: Map<number, { id: number; activatedAt?: number }> }).active;
+    const active = (pulse as unknown as { active: Map<number, { activatedAt: number }> }).active;
     for (const [leaf, block] of this.blocks) {
-      const region = this.regionOf(pulse, leaf);
-      const st = active.get(region);
+      const st = active.get(pulse.regionOfLeaf(leaf));
       if (!st) {
-        // Region left: hide its triangles until it is entered again.
         if (block.timedFor !== -1) {
           this.setTimes(block, FAR, FAR);
           block.timedFor = -1;
@@ -191,11 +216,10 @@ export class TessLayer {
         }
         continue;
       }
-      const at = st.activatedAt ?? 0;
-      if (block.timedFor !== at) {
-        block.timedFor = at;
+      if (block.timedFor !== st.activatedAt) {
+        block.timedFor = st.activatedAt;
         block.revealed = false;
-        this.timeBlock(block, Math.max(this.nowS(at), this.nowS(now) - 0.05), cam, dir);
+        this.timeBlock(block, Math.max(this.nowS(st.activatedAt), this.nowS(now) - 0.05), cam, dir);
       }
       if (!block.revealed && pulse.revealed.has(leaf)) {
         block.revealed = true;
@@ -208,28 +232,17 @@ export class TessLayer {
     }
   }
 
-  private regionCache = new Map<number, number>();
-  private regionOf(pulse: RegionPulse, leaf: number): number {
-    let r = this.regionCache.get(leaf);
-    if (r === undefined) {
-      r = pulse.regions.findIndex((ids) => ids?.includes(leaf));
-      this.regionCache.set(leaf, r);
-    }
-    return r;
-  }
-
   /** Start times: floor distance at buildSpeed, plus a penalty for being off to the side or behind. */
   private timeBlock(block: LeafBlock, base: number, cam: THREE.Vector3, dir: THREE.Vector3): void {
-    const c = this.centre.array as Float32Array;
+    const A = this.cornerA.array as Float32Array;
     const t = this.times.array as Float32Array;
-    const speed = (this.opts.buildSpeedM * this.opts.animSpeed) / this.metresPerUnit;
-    const behind = this.opts.behindS / this.opts.animSpeed;
-    const fx = dir.x, fz = dir.z;
-    const fl = Math.hypot(fx, fz) || 1;
+    const speed = (this.params.buildSpeedM * this.params.animSpeed) / this.metresPerUnit;
+    const behind = this.params.behindS / this.params.animSpeed;
+    const fl = Math.hypot(dir.x, dir.z) || 1;
     for (let i = block.offset; i < block.offset + block.count; i++) {
-      const dx = c[i * 3] - cam.x, dz = c[i * 3 + 2] - cam.z;
+      const dx = A[i * 3] - cam.x, dz = A[i * 3 + 2] - cam.z;
       const d = Math.hypot(dx, dz);
-      const cosA = d > 1e-6 ? (dx * fx + dz * fz) / (d * fl) : 1;
+      const cosA = d > 1e-6 ? (dx * dir.x + dz * dir.z) / (d * fl) : 1;
       t[i * 2] = base + d / speed + ((1 - cosA) / 2) * behind + Math.random() * 0.08;
       t[i * 2 + 1] = FAR;
     }
@@ -244,12 +257,12 @@ export class TessLayer {
     this.times.needsUpdate = true;
   }
 
-  /** Turn every coarse leaf the dots stream has drawn, and we have not yet, into triangles. */
-  private harvest(): void {
+  /** Cache the usable points of every coarse leaf the dots stream has drawn and we have not cached. */
+  private harvest(): boolean {
     const d = this.dots as unknown as DotsInternals;
     const byBatch = new Map<SplatSource, { leaf: number; start: number; count: number }[]>();
     for (const [leaf, entry] of d.lodLeaves) {
-      if (this.blocks.has(leaf) || !entry.lods.length) continue;
+      if (this.points.has(leaf) || !entry.lods.length) continue;
       const range = entry.lods[0];
       const chunk = d.chunks[range.file];
       const start = chunk?.batchSlots.get(range.offset);
@@ -258,59 +271,117 @@ export class TessLayer {
       list.push({ leaf, start, count: range.count });
       byBatch.set(chunk.batch, list);
     }
-    if (!byBatch.size) return;
-    const q = new THREE.Quaternion();
-    const ax = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
-    const minS = this.opts.minSizeM / this.metresPerUnit, maxS = this.opts.maxSizeM / this.metresPerUnit;
+    if (!byBatch.size) return false;
     for (const [batch, leaves] of byBatch) {
-      leaves.sort((a, b) => a.start - b.start);
       const owner = new Int32Array(batch.numSplats).fill(-1);
-      for (let k = 0; k < leaves.length; k++) owner.fill(k, leaves[k].start, Math.min(batch.numSplats, leaves[k].start + leaves[k].count));
-      const tris: number[][] = leaves.map(() => []);
-      let n = 0;
-      batch.forEachSplat((i, c, s, quat, o, col) => {
-        const k = owner[i];
-        if (k < 0 || o < 0.2 || n++ % this.stride !== 0) return;
-        q.copy(quat);
-        ax[0].set(1, 0, 0).applyQuaternion(q).multiplyScalar(s.x);
-        ax[1].set(0, 1, 0).applyQuaternion(q).multiplyScalar(s.y);
-        ax[2].set(0, 0, 1).applyQuaternion(q).multiplyScalar(s.z);
-        // The plane of the two largest axes; edge from their geometric mean, clamped.
-        const order = [0, 1, 2].sort((a, b) => [s.x, s.y, s.z][b] - [s.x, s.y, s.z][a]);
-        const u = ax[order[0]].clone().normalize();
-        const v = ax[order[1]].clone().normalize();
-        const size = THREE.MathUtils.clamp(2 * Math.sqrt([s.x, s.y, s.z][order[0]] * [s.x, s.y, s.z][order[1]]), minS, maxS);
-        // A random in-plane rotation so the tiling doesn't line up.
-        const a = Math.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
-        const U = u.clone().multiplyScalar(ca).addScaledVector(v, sa).multiplyScalar(size);
-        const V = v.clone().multiplyScalar(ca).addScaledVector(u, -sa).multiplyScalar(size);
-        tris[k].push(c.x, c.y, c.z, U.x, U.y, U.z, V.x, V.y, V.z, col.r, col.g, col.b);
+      leaves.forEach((l, k) => owner.fill(k, l.start, Math.min(batch.numSplats, l.start + l.count)));
+      const pos: number[][] = leaves.map(() => []);
+      const col: number[][] = leaves.map(() => []);
+      batch.forEachSplat((i, c, _s, _q, o, k) => {
+        const j = owner[i];
+        if (j < 0 || o < 0.2) return;
+        pos[j].push(c.x, c.y, c.z);
+        col[j].push(k.r, k.g, k.b);
       });
-      for (let k = 0; k < leaves.length; k++) this.addBlock(leaves[k].leaf, tris[k]);
+      leaves.forEach((l, j) => {
+        this.points.set(l.leaf, { pos: Float32Array.from(pos[j]), col: Float32Array.from(col[j]), n: pos[j].length / 3 });
+        this.totalPoints += pos[j].length / 3;
+      });
     }
+    return true;
   }
 
-  private addBlock(leaf: number, data: number[]): void {
-    const count = Math.min(data.length / 12, this.cap - this.used);
-    const offset = this.used;
-    const C = this.centre.array as Float32Array, U = this.axisU.array as Float32Array, V = this.axisV.array as Float32Array, K = this.color.array as Float32Array;
-    for (let j = 0; j < count; j++) {
-      const i = offset + j, o = j * 12;
-      C.set(data.slice(o, o + 3), i * 3);
-      U.set(data.slice(o + 3, o + 6), i * 3);
-      V.set(data.slice(o + 6, o + 9), i * 3);
-      K.set(data.slice(o + 9, o + 12), i * 3);
+  /** Rebuild every cached leaf's triangles at the current span. Revealed leaves stay hidden; active ones re-time. */
+  private rebuild(pulse: RegionPulse, onlyNew: boolean): void {
+    if (!onlyNew) {
+      this.used = 0;
+      this.blocks.clear();
     }
-    for (const attr of [this.centre, this.axisU, this.axisV, this.color]) {
-      attr.addUpdateRange(offset * 3, count * 3);
-      attr.needsUpdate = true;
+    const span = this.params.spanM / this.metresPerUnit;
+    const keep = Math.min(1, this.params.targetTriangles / Math.max(1, this.totalPoints));
+    for (const [leaf, pts] of this.points) {
+      if (this.blocks.has(leaf)) continue;
+      const offset = this.used;
+      const count = this.buildLeaf(pts, span, keep, offset);
+      this.used += count;
+      const block: LeafBlock = { offset, count, timedFor: -1, revealed: false };
+      if (pulse.revealed.has(leaf)) {
+        // Already showing splats: no build.
+        block.revealed = true;
+        block.timedFor = (pulse as unknown as { active: Map<number, { activatedAt: number }> }).active.get(pulse.regionOfLeaf(leaf))?.activatedAt ?? -1;
+      }
+      this.setTimes(block, FAR, FAR);
+      this.blocks.set(leaf, block);
     }
-    this.used += count;
+    for (const a of [this.cornerA, this.cornerB, this.cornerC, this.color]) {
+      a.clearUpdateRanges();
+      a.needsUpdate = true;
+    }
+    this.times.clearUpdateRanges();
+    this.times.needsUpdate = true;
     this.mesh.count = this.used;
-    this.blocks.set(leaf, { offset, count, timedFor: -1, revealed: false });
   }
 
-  stats(): { triangles: number; leaves: number } {
-    return { triangles: this.used, leaves: this.blocks.size };
+  /** Triangles between neighbouring points about `span` apart; returns how many were written at `offset`. */
+  private buildLeaf(pts: LeafPoints, span: number, keep: number, offset: number): number {
+    const { pos, col, n } = pts;
+    const cell = span;
+    const grid = new Map<string, number[]>();
+    const key = (x: number, y: number, z: number) => `${Math.floor(x / cell)},${Math.floor(y / cell)},${Math.floor(z / cell)}`;
+    for (let i = 0; i < n; i++) {
+      const k = key(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+      let list = grid.get(k);
+      if (!list) grid.set(k, (list = []));
+      list.push(i);
+    }
+    const lo = 0.55 * span, hi = 1.3 * span;
+    const lo2 = lo * lo, hi2 = hi * hi;
+    const A = this.cornerA.array as Float32Array, B = this.cornerB.array as Float32Array, C = this.cornerC.array as Float32Array, K = this.color.array as Float32Array;
+    const d2 = (i: number, j: number) => {
+      const dx = pos[i * 3] - pos[j * 3], dy = pos[i * 3 + 1] - pos[j * 3 + 1], dz = pos[i * 3 + 2] - pos[j * 3 + 2];
+      return dx * dx + dy * dy + dz * dz;
+    };
+    let w = 0;
+    const cand: number[] = [];
+    for (let s = 0; s < n && offset + w < CAPACITY; s++) {
+      if (Math.random() > keep) continue;
+      const cx = Math.floor(pos[s * 3] / cell), cy = Math.floor(pos[s * 3 + 1] / cell), cz = Math.floor(pos[s * 3 + 2] / cell);
+      cand.length = 0;
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dz = -1; dz <= 1; dz++) {
+            const list = grid.get(`${cx + dx},${cy + dy},${cz + dz}`);
+            if (list) for (const j of list) if (j !== s) {
+              const dd = d2(s, j);
+              if (dd >= lo2 && dd <= hi2) cand.push(j);
+            }
+          }
+      if (cand.length < 2) continue;
+      const a = cand[(Math.random() * cand.length) | 0];
+      let b = -1;
+      for (let tries = 0; tries < 8; tries++) {
+        const c = cand[(Math.random() * cand.length) | 0];
+        if (c === a) continue;
+        const dd = d2(a, c);
+        if (dd >= lo2 && dd <= hi2) {
+          b = c;
+          break;
+        }
+      }
+      if (b < 0) continue;
+      const i = offset + w;
+      for (let k = 0; k < 3; k++) {
+        A[i * 3 + k] = pos[s * 3 + k];
+        B[i * 3 + k] = pos[a * 3 + k];
+        C[i * 3 + k] = pos[b * 3 + k];
+        K[i * 3 + k] = (col[s * 3 + k] + col[a * 3 + k] + col[b * 3 + k]) / 3;
+      }
+      w++;
+    }
+    return w;
+  }
+
+  stats(): { triangles: number; leaves: number; points: number } {
+    return { triangles: this.used, leaves: this.blocks.size, points: this.totalPoints };
   }
 }
