@@ -82,7 +82,8 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
   const nav = attachNavigation(viewer, ui);
   // Fine-chunk streaming pilot: take over LoD selection of the SOG stream before it first selects.
   if (config.fine && viewer.gsl) {
-    const fineOpts = config.fine;
+    // The radial trail preset drives the fine stream's selection itself (fineTrail.ts): no regions, no treatments.
+    const fineOpts = config.fine.preset === "radial" ? { ...config.fine, mode: "radius" as const, far: "none" as const, anim: "instant" as const } : config.fine;
     const v = viewer;
     const { FineStream, attachFineHud, createCoverageMask } = await import("./fineStream");
     const { DotsLayer } = await import("./finePulse");
@@ -95,10 +96,19 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
       const fine = new FineStream(stream, metaUrl, config.navigation.metresPerUnit ?? 1, fineOpts, v.scene, mask, v.gsl!.splatRenderer);
       v.onFrame.push(({ now }) => fine.update(v.camera, now));
       const cloud = fine.opts.void === "cloud";
-      const ctl: { grid?: THREE.Object3D; dots?: InstanceType<typeof DotsLayer>; tess?: import("./fineTess").TessLayer; density?: import("./fineDensity").DensityBuild } = {};
-      const density = fine.opts.preset === "density";
+      const ctl: {
+        grid?: THREE.Object3D;
+        dots?: InstanceType<typeof DotsLayer>;
+        tess?: import("./fineTess").TessLayer;
+        density?: import("./fineDensity").DensityBuild;
+        trail?: import("./fineTrail").TrailBuild;
+      } = {};
+      const radial = fine.opts.preset === "radial";
+      const density = fine.opts.preset === "density" && fine.opts.mode === "region";
+      const regionLike = fine.opts.mode === "region" || radial;
       const tessReady = fine.opts.mode === "region" && (fine.opts.void === "coarse" || cloud) ? import("./fineTess") : null;
-      if (fine.opts.mode === "region" && (fine.opts.void === "grid" || cloud)) {
+      const noReveals = { revealed: new Set<number>() };
+      if (regionLike && (fine.opts.void === "grid" || cloud)) {
         // Unloaded space as a dark blue void with a bobbing point grid on the floor plane.
         const mpu = config.navigation.metresPerUnit ?? 1;
         v.scene.background = new THREE.Color(0x050b1c);
@@ -116,13 +126,32 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
           ctl.grid = grid;
         });
       }
-      if (fine.opts.mode === "region" && (fine.opts.void === "coarse" || cloud)) {
+      if (regionLike && (fine.opts.void === "coarse" || cloud)) {
         // Unloaded space as sparse dots: a second stream over the same model, coarsest level only.
         const dotsStream = v.gsl!.addStream(entry.spec.url, v.camera, (msg) => v.errors.push(msg));
         v.root.add(dotsStream.group);
-        const dots = new DotsLayer(dotsStream as typeof stream, () => fine.pulse, fine.opts.dotScale, fine.opts.dotOpacity, fine.opts.animSpeed);
+        const dots = new DotsLayer(dotsStream as typeof stream, () => fine.pulse ?? (radial ? noReveals : undefined), fine.opts.dotScale, fine.opts.dotOpacity, fine.opts.animSpeed);
         v.onFrame.push(() => dots.update());
         ctl.dots = dots;
+        if (radial) {
+          // Radial trail: full detail around the visitor, mid-level points in a wider ring, fading behind.
+          const pointsStream = v.gsl!.addStream(entry.spec.url, v.camera, (msg) => v.errors.push(msg));
+          v.root.add(pointsStream.group);
+          void Promise.all([import("./fineDensity"), import("./fineTrail"), fine.whenReady]).then(([{ LevelLayer }, { TrailBuild }]) => {
+            const trail = new TrailBuild(
+              () => fine.leafBoxes(),
+              () => fine.l0Batches(),
+              new LevelLayer(pointsStream as typeof stream, 1),
+              dots as unknown as ConstructorParameters<typeof TrailBuild>[3],
+              config.navigation.metresPerUnit ?? 1,
+              v.scene,
+            );
+            ctl.trail = trail;
+            fine.selectionHook = () => trail.wantedFull();
+            fine.maskHook = (m) => trail.paintMask(m);
+            v.onFrame.unshift(({ now }) => trail.update(v.camera.position, now));
+          });
+        }
         if (density) {
           // Sparse to dense from the capture's own levels: coarse and mid streams revealed behind one front.
           const coarseStream = v.gsl!.addStream(entry.spec.url, v.camera, (msg) => v.errors.push(msg));
@@ -146,7 +175,7 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
         }
         {
           // Build the space in world-space triangles from the same coarse cloud (off: fineBuild=none, or the P panel).
-          void tessReady!.then(({ TessLayer }) => {
+          if (tessReady) void tessReady.then(({ TessLayer }) => {
             const tess = new TessLayer(dotsStream, () => fine.pulse, config.navigation.metresPerUnit ?? 1, { animSpeed: fine.opts.animSpeed, enabled: !density && fine.opts.build === "tess" });
             ctl.tess = tess;
             v.scene.add(tess.mesh);
@@ -161,6 +190,8 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
         void Promise.all([fine.whenReady, tessReady, import("./fineDebug")]).then(([, , { attachDebugPanel }]) =>
           attachDebugPanel(ui, fineControls(fine, ctl)),
         );
+      if (radial)
+        void Promise.all([fine.whenReady, import("./fineDebug")]).then(([, { attachDebugPanel }]) => attachDebugPanel(ui, trailControls(ctl)));
       (window as unknown as { fineStream: unknown }).fineStream = fine;
       // Benchmarks build SplatEdits in the page (reports/benchmarks/2026-12-02-fine-stream/trailcost.mjs).
       void import("gaussian-splat-lite").then((g) => ((window as unknown as { __gslEdits: unknown }).__gslEdits = g));
@@ -302,7 +333,7 @@ export function connectWalk(host: WalkHost, nav: Navigation, ui: HTMLElement, co
 }
 
 /** Reload with another region-mode look (the panel's settings are not kept). */
-function switchPreset(preset: "density" | "triangles"): void {
+function switchPreset(preset: "density" | "triangles" | "radial"): void {
   const q = new URLSearchParams(location.search);
   q.set("finePreset", preset);
   location.search = q.toString();
@@ -321,6 +352,7 @@ function fineControls(
     { kind: "heading", label: `Preset: ${o.preset === "density" ? "sparse to dense" : "triangles + pulse"}` },
     { kind: "button", label: "Switch to sparse to dense", run: () => switchPreset("density") },
     { kind: "button", label: "Switch to triangles + pulse", run: () => switchPreset("triangles") },
+    { kind: "button", label: "Switch to radial trail", run: () => switchPreset("radial") },
     { kind: "heading", label: "Sparse to dense" },
     { kind: "range", label: "Denser points size (mid level)", min: 0.02, max: 1, step: 0.01, get: () => ctl.density?.params.pointScale ?? 0, set: (v) => ctl.density && (ctl.density.params.pointScale = v) },
     { kind: "toggle", label: "Extra step: mid level at full size", get: () => ctl.density?.params.useMid ?? false, set: (v) => ctl.density && (ctl.density.params.useMid = v) },
@@ -358,5 +390,37 @@ function fineControls(
     { kind: "heading", label: "Regions" },
     { kind: "range", label: "Look-ahead", min: 0, max: 30, step: 1, unit: " m", get: () => o.prefetchM, set: (v) => (o.prefetchM = v) },
     { kind: "range", label: "Keep loaded until", min: 1, max: 30, step: 1, unit: " m", get: () => o.exitM, set: (v) => (o.exitM = v) },
+  ];
+}
+
+/** The P panel for the radial trail preset. */
+function trailControls(ctl: {
+  grid?: THREE.Object3D;
+  dots?: import("./finePulse").DotsLayer;
+  trail?: import("./fineTrail").TrailBuild;
+}): import("./fineDebug").Control[] {
+  const t = () => ctl.trail?.params;
+  const range = (label: string, key: keyof import("./fineTrail").TrailParams, min: number, max: number, step: number, unit = ""): import("./fineDebug").Control => ({
+    kind: "range", label, min, max, step, unit, get: () => t()?.[key] ?? 0, set: (v) => t() && (t()![key] = v),
+  });
+  return [
+    { kind: "heading", label: "Preset: radial trail" },
+    { kind: "button", label: "Switch to sparse to dense", run: () => switchPreset("density") },
+    { kind: "button", label: "Switch to triangles + pulse", run: () => switchPreset("triangles") },
+    { kind: "heading", label: "Around you" },
+    range("Full detail radius", "fullM", 2, 30, 0.5, " m"),
+    range("Points radius", "pointsM", 4, 60, 1, " m"),
+    range("Load ahead by", "lookAheadM", 0, 20, 1, " m"),
+    range("Points size (mid level)", "pointScale", 0.02, 1, 0.01),
+    range("Reveal edge softness", "softM", 0, 4, 0.1, " m"),
+    { kind: "heading", label: "Trail" },
+    range("Trail holds for", "delayS", 0, 30, 0.5, " s"),
+    range("Then fades over", "fadeS", 0.2, 20, 0.2, " s"),
+    range("Trail sample spacing", "spacingM", 0.5, 8, 0.5, " m"),
+    range("Max trail samples", "maxSamples", 2, 48, 1),
+    { kind: "heading", label: "Unloaded space" },
+    { kind: "range", label: "Point cloud dot size", min: 0.01, max: 0.5, step: 0.01, get: () => ctl.dots?.dotScale ?? 0, set: (v) => ctl.dots && (ctl.dots.dotScale = v) },
+    { kind: "range", label: "Point cloud opacity", min: 0, max: 1, step: 0.05, get: () => ctl.dots?.dotOpacity ?? 0, set: (v) => ctl.dots && (ctl.dots.dotOpacity = v) },
+    { kind: "toggle", label: "Floor point grid", get: () => ctl.grid?.visible ?? false, set: (v) => ctl.grid && (ctl.grid.visible = v) },
   ];
 }

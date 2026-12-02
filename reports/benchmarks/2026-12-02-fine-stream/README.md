@@ -212,3 +212,18 @@ layer (about +0.15 ms here). Rough scaling by GPU throughput (estimates, not mea
 ~4x slower (baseline ~11 ms, trail +0.6 ms), GTX 1650 / Iris Xe-class 15-25x slower (the baseline
 alone, 40-70 ms, already misses 60 fps before any trail). So the trail itself is cheap; the splat
 count is what decides lower-end performance.
+
+## Update (ka, 2 Dec): third preset "radial" (radial trail, `src/fineTrail.ts`)
+
+`?finePreset=radial` (or the panel's switch). Floor circles: one at the visitor and one per trail
+sample (every 2 m), each holding full size for 6 s then shrinking away over 4 s. Full detail inside
+8 m of a circle, the mid level as points (10% size) inside 20 m, coarse dots beyond; the floor shows
+inside the full circles. Reveals: cylinder SDF unions (L0 shows inside full circles; L1 shows inside
+points circles and hides inside full ones; dots hide inside points circles), 0.8 m soft edge. Loading
+follows the circles (+6 m look-ahead on the visitor's own), via FineStream.selectionHook; the fine
+stream runs in radius mode with its own selection replaced. Panel: radii, look-ahead, point size,
+softness, trail hold / fade / spacing / max samples, dots, grid.
+
+Specs walk (1 run): radial 229 MB vs density 256 MB, GPU 2.42 / 3.47 ms (p50 / p95) vs 2.62 / 3.34,
+median splats drawn 8.3M vs 5.8M (the trail keeps more loaded), GPU memory 869 vs 812 MB.
+`frames/radial-trail-sheet.png`: walk spawn -> room centre, turn back at 10.5 s, trail fades by ~20 s.

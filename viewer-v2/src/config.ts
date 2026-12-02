@@ -291,7 +291,7 @@ export async function loadConfig(search = window.location.search, base?: ViewerC
           ...(num(q.get("fineDots")) !== undefined && { dotScale: num(q.get("fineDots")) }),
           ...(num(q.get("finePulseMs")) !== undefined && { pulseMs: num(q.get("finePulseMs")) }),
           ...((num(q.get("fineAnimSpeed")) ?? 0) > 0 && { animSpeed: num(q.get("fineAnimSpeed")) }),
-          ...((q.get("finePreset") === "density" || q.get("finePreset") === "triangles") && { preset: q.get("finePreset") as "density" | "triangles" }),
+          ...(["density", "triangles", "radial"].includes(q.get("finePreset") ?? "") && { preset: q.get("finePreset") as "density" | "triangles" | "radial" }),
           ...((q.get("fineBuild") === "tess" || q.get("fineBuild") === "none") && { build: q.get("fineBuild") as "tess" | "none" }),
           ...(num(q.get("fineMinBuildMs")) !== undefined && { minBuildMs: num(q.get("fineMinBuildMs")) }),
           ...(num(q.get("finePrefetch")) !== undefined && { prefetchM: Math.max(0, num(q.get("finePrefetch"))!) }),

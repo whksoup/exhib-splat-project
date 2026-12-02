@@ -60,7 +60,7 @@ export interface FineStreamOptions {
   /** Region mode: start loading any region within this many metres of the visitor (0 = only the one they are in). */
   prefetchM?: number;
   /** Region mode look: "density" = sparse-to-dense from the real LoD levels (fineDensity.ts); "triangles" = triangle build + blue pulse (fineTess.ts). */
-  preset?: "density" | "triangles";
+  preset?: "density" | "triangles" | "radial";
   /** Region mode: build the space in world-space triangles before the splats arrive (src/fineTess.ts). */
   build?: "tess" | "none";
   /** Region mode, build "tess": the pulse waits at least this long (at animSpeed 1) after a region activates. */
@@ -306,6 +306,25 @@ export class FineStream {
     }
   }
 
+  /** Another controller (fineTrail.ts) picks the L0 leaves instead of the radius / region logic. */
+  selectionHook?: () => number[];
+  /** ...and paints the floor coverage mask. */
+  maskHook?: (mask: CoverageMask) => void;
+
+  /** Leaf ids and bounds, once known. */
+  leafBoxes(): { id: number; box: THREE.Box3 }[] {
+    return this.leaves;
+  }
+
+  /** Current full-detail (L0) batches. */
+  l0Batches(): object[] {
+    const out: object[] = [];
+    this.internals.chunks.forEach((c, file) => {
+      if (c.batch && (this.fileLevel.get(file) ?? 0) === 0) out.push(c.batch);
+    });
+    return out;
+  }
+
   /** Region mode only, once the leaves are known. */
   pulse?: RegionPulse;
   private resolveReady!: () => void;
@@ -403,13 +422,14 @@ export class FineStream {
     const fine = new Set<number>();
     const pendingFiles = new Set<number>();
     let splats = 0;
-    if (this.pulse) {
-      for (const id of this.pulse.wanted(this.camPos)) {
+    const external = this.selectionHook?.() ?? (this.pulse ? this.pulse.wanted(this.camPos) : null);
+    if (external) {
+      for (const id of external) {
         sel.push(id, this.fineOrdinal(this.leaves[id]));
         fine.add(id);
       }
     }
-    for (const leaf of this.pulse || now < this.replayUntil ? [] : near) {
+    for (const leaf of external || now < this.replayUntil ? [] : near) {
       if (splats + leaf.fineCount > maxSplats) continue;
       if (!this.fileReady(leaf.fineFile) && !this.drawsLevel(leaf, 0)) {
         // A new file: only `frontier` of them may be outstanding, so detail grows outwards.
@@ -445,6 +465,10 @@ export class FineStream {
   private updateMask(): void {
     const mask = this.mask;
     if (!mask) return;
+    if (this.maskHook) {
+      this.maskHook(mask);
+      return;
+    }
     const data = (mask.texture.image as { data: Uint8Array }).data;
     if (this.pulse) {
       const cov = this.pulse.coverage();

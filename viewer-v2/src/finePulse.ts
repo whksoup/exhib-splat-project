@@ -357,7 +357,7 @@ export class DotsLayer {
 
   constructor(
     readonly stream: SogStreamScheduler,
-    private readonly pulse: () => RegionPulse | undefined,
+    private readonly pulse: () => { revealed: Set<number> } | undefined,
     public dotScale: number,
     public dotOpacity: number,
     animSpeed = 1,
