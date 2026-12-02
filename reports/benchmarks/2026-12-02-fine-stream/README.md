@@ -76,3 +76,20 @@ shown). Fresh Chrome profile per run, cache off, localhost (no throttling), 1600
 Close view at 8.3 s is pixel-identical between the two (`specs/*-close.jpg`). Not covered: throttled
 bandwidth (time to sharp detail), a phone, and the visual cost (stock shows the whole room, fine shows
 only ~8 m around the visitor).
+
+## Update (ka, 2 Dec): load-in treatments and a sparse-point far field (`src/fineAnim.ts`)
+
+Default now `far: "sparse"`, `anim: "grow"`, `pointScale: 0.15`. Coarse L2 leaves draw with splats
+scaled to 15%, so the far room reads as sparse points (they write no floor). When a leaf enters the
+fine radius its L0 replaces the points with the chosen treatment (`?fineAnim=` or key N; R replays):
+
+- grow: the L0 batch starts at point size and swells to full splats over 1.1 s (sparse to dense).
+- ripple: L0 shows inside a sphere expanding from the visitor over 1.2 s (SplatEdit SDF), while the
+  points fade out over 0.6 s.
+- dissolve: 450 ms opacity crossfade. instant: no transition.
+
+Splat size is per chunk-file batch: GSL scales splats by the object's world scale (`objectLnScale`);
+the pilot adds `mesh.userData.fineScale` to it by wrapping the accumulator's prepareUniforms at
+runtime (node_modules untouched). Size and ripple therefore play per file (2-3 leaves) when its batch
+first appears; a leaf added later to a batch already on screen only gets the opacity fade.
+`cast.mjs` records CDP screencast frames (casts/<name>/) for checking a treatment frame by frame.

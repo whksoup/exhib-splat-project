@@ -8,6 +8,8 @@
  */
 import type { DeviceProfileId } from "./device";
 import type { FineStreamOptions } from "./fineStream";
+
+const isTreatment = (v: string | null) => v === "grow" || v === "ripple" || v === "dissolve" || v === "instant";
 import {
   navStartsFirstPerson,
   resolveNavigationConfig,
@@ -282,6 +284,8 @@ export async function loadConfig(search = window.location.search, base?: ViewerC
           ...(fineFrontier !== undefined && { frontier: Math.max(1, Math.round(fineFrontier)) }),
           ...((fineFar === "none" || fineFar === "sparse") && { far: fineFar }),
           ...(fineBoxes !== undefined && { boxes: fineBoxes }),
+          ...(isTreatment(q.get("fineAnim")) && { anim: q.get("fineAnim") as FineStreamOptions["anim"] }),
+          ...(num(q.get("finePoints")) !== undefined && { pointScale: num(q.get("finePoints")) }),
         };
 
   return {

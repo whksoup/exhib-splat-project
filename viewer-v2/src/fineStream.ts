@@ -23,6 +23,7 @@
 import * as THREE from "three";
 import type { SogStreamScheduler } from "gaussian-splat-lite";
 import type { CoverageMask } from "./gsl";
+import { FADE_MS, FineAnimator, installSplatScale, TREATMENTS, type Treatment } from "./fineAnim";
 
 const MASK_RES = 256;
 
@@ -47,6 +48,10 @@ export interface FineStreamOptions {
   far?: "none" | "sparse";
   /** Stop adding fine leaves past this many splats. */
   maxSplats?: number;
+  /** Load-in treatment for fine leaves (src/fineAnim.ts). */
+  anim?: Treatment;
+  /** Splat size factor for coarse (L2) leaves: small = sparse points. */
+  pointScale?: number;
   /** Show the leaf boxes coloured by state. */
   boxes?: boolean;
 }
@@ -55,7 +60,9 @@ const DEFAULTS: Required<FineStreamOptions> = {
   enterM: 2,
   exitM: 8,
   frontier: 2,
-  far: "none",
+  far: "sparse",
+  anim: "grow",
+  pointScale: 0.15,
   maxSplats: 8_000_000,
   boxes: false,
 };
@@ -93,7 +100,8 @@ interface SchedulerInternals {
   /** Leaf id -> its LoD list (coarse to fine), cached by GSL from the packed index. */
   lodLeaves: Map<number, { id: number; lods: Range[] }>;
   manifest?: { leafOffsets: Uint32Array; lods: Float64Array; urls: string[] };
-  chunks: { data?: { alive: boolean }; controller?: AbortController }[];
+  chunks: { data?: { alive: boolean }; controller?: AbortController; batch?: object }[];
+  fadeDurationMs: number;
   leaves: Map<number, { current?: { range: { level: number; file: number }; opacity: number } }>;
 }
 
@@ -122,6 +130,7 @@ export interface FineStreamStats {
   downloadedMB: number;
   visibleSplats: number;
   medianChunkMs: number | null;
+  anim: string;
 }
 
 const LEVEL_SHOWN = new THREE.Color(0x3ccf6e);
@@ -150,6 +159,7 @@ export class FineStream {
     opts: FineStreamOptions,
     scene: THREE.Scene,
     private readonly mask: CoverageMask | null = null,
+    splatRenderer: object | null = null,
   ) {
     this.opts = { ...DEFAULTS, ...stripUndefined(opts) };
     if (this.opts.exitM <= this.opts.enterM) this.opts.exitM = this.opts.enterM + 5;
@@ -177,6 +187,9 @@ export class FineStream {
         req.endMs = performance.now();
       }
     };
+    if (splatRenderer) installSplatScale(splatRenderer);
+    this.animator = new FineAnimator(this.opts.anim, this.opts.pointScale, scene);
+    this.setTreatment(this.opts.anim);
     void this.init();
   }
 
@@ -255,10 +268,44 @@ export class FineStream {
 
   /** Call every frame before the GSL update, with the walking camera. */
   update(camera: THREE.Camera, now: number): void {
-    if (!this.ready || now - this.lastTick < 50) return;
-    this.lastTick = now;
+    if (!this.ready) return;
     camera.getWorldPosition(this.camPos);
     this.stream.group.worldToLocal(this.camPos);
+    if (now - this.lastTick >= 50) {
+      this.lastTick = now;
+      this.select(now);
+    }
+    this.animate(now);
+  }
+
+  private readonly animator: FineAnimator;
+  private replayUntil = 0;
+
+  setTreatment(t: Treatment): void {
+    this.opts.anim = t;
+    this.animator.treatment = t;
+    this.internals.fadeDurationMs = FADE_MS[t];
+  }
+
+  /** Drop the fine leaves for a moment, then load them again from cache, so the treatment replays. */
+  replay(): void {
+    this.replayUntil = performance.now() + Math.max(300, FADE_MS[this.opts.anim] + 250);
+    this.animator.reset();
+    this.invalidate();
+  }
+
+  private animate(now: number): void {
+    const batches: { batch: object; level: number; boxes: THREE.Box3[] }[] = [];
+    this.internals.chunks.forEach((chunk, file) => {
+      if (!chunk.batch) return;
+      const level = this.fileLevel.get(file) ?? 0;
+      const boxes = this.leaves.filter((l) => (level === 0 ? l.fine.file : l.coarse?.file) === file).map((l) => l.box);
+      batches.push({ batch: chunk.batch, level, boxes });
+    });
+    this.animator.update(batches, this.camPos, now);
+  }
+
+  private select(now: number): void {
     const { enterM, exitM, frontier, far, maxSplats } = this.opts;
     for (const leaf of this.leaves) {
       // Floor-plane distance: the visitor's eye height is fixed, so height doesn't decide what loads.
@@ -272,7 +319,7 @@ export class FineStream {
     const fine = new Set<number>();
     const pendingFiles = new Set<number>();
     let splats = 0;
-    for (const leaf of near) {
+    for (const leaf of now < this.replayUntil ? [] : near) {
       if (splats + leaf.fineCount > maxSplats) continue;
       if (!this.fileReady(leaf.fineFile) && !this.drawsLevel(leaf, 0)) {
         // A new file: only `frontier` of them may be outstanding, so detail grows outwards.
@@ -308,7 +355,7 @@ export class FineStream {
   private updateMask(): void {
     const mask = this.mask;
     if (!mask) return;
-    const drawn = this.leaves.filter((l) => this.drawsLevel(l, 0) || this.drawsCoarse(l));
+    const drawn = this.leaves.filter((l) => this.drawsLevel(l, 0));
     const key = drawn.map((l) => l.id).join(",");
     if (key === this.maskKey) return;
     this.maskKey = key;
@@ -391,6 +438,7 @@ export class FineStream {
       downloadedMB: s.downloadedBytes / 1e6,
       visibleSplats: s.visibleSplats,
       medianChunkMs: done.length ? done[done.length >> 1] : null,
+      anim: this.opts.anim,
     };
   }
 
@@ -416,6 +464,8 @@ export function attachFineHud(fine: FineStream, ui: HTMLElement): () => void {
     else if (e.key === "]") fine.setRadius(fine.opts.enterM + 5);
     else if (e.key === "\\") fine.setFar(fine.opts.far === "none" ? "sparse" : "none");
     else if (e.key === "b" || e.key === "B") fine.setBoxes(!fine.opts.boxes);
+    else if (e.key === "n" || e.key === "N") fine.setTreatment(TREATMENTS[(TREATMENTS.indexOf(fine.opts.anim) + 1) % TREATMENTS.length]);
+    else if (e.key === "r" || e.key === "R") fine.replay();
     else return;
     fine.invalidate();
   };
@@ -429,7 +479,8 @@ export function attachFineHud(fine: FineStream, ui: HTMLElement): () => void {
       `\nfiles        ${s.filesResident} resident, ${s.filesLoading} loading\n` +
       `requests     ${s.requests} (${s.aborted} cancelled, ${s.coarseRequests} L1/L2)   ${s.downloadedMB.toFixed(1)} MB\n` +
       `chunk ready  ${s.medianChunkMs === null ? "-" : `${Math.round(s.medianChunkMs)} ms median`}   splats ${(s.visibleSplats / 1e6).toFixed(2)}M\n` +
-      `[ ] radius   \\ far sparse/none   B leaf boxes`;
+      `load-in      ${s.anim}\n` +
+      `[ ] radius   \\ far sparse/none   N load-in   R replay   B leaf boxes`;
   }, 250);
   return () => {
     window.clearInterval(timer);

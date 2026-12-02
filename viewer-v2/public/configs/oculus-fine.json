@@ -51,7 +51,9 @@
     "enterM": 2,
     "exitM": 8,
     "frontier": 2,
-    "far": "none",
-    "boxes": false
+    "far": "sparse",
+    "boxes": false,
+    "anim": "grow",
+    "pointScale": 0.15
   }
 }

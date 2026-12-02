@@ -91,7 +91,7 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
       const stream = entry.stream;
       if (!stream || !("lodMultiplier" in stream)) return;
       const metaUrl = new URL(entry.spec.url, location.href).href;
-      const fine = new FineStream(stream, metaUrl, config.navigation.metresPerUnit ?? 1, fineOpts, v.scene, mask);
+      const fine = new FineStream(stream, metaUrl, config.navigation.metresPerUnit ?? 1, fineOpts, v.scene, mask, v.gsl!.splatRenderer);
       v.onFrame.push(({ now }) => fine.update(v.camera, now));
       if (new URLSearchParams(location.search).get("fineHud") !== "0") attachFineHud(fine, ui);
       (window as unknown as { fineStream: unknown }).fineStream = fine;
