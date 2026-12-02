@@ -116,3 +116,10 @@ cancelling the tint; floor/grid: a blue band in their shaders). Grid points vani
 is drawn. The coverage mask now has two channels: red = finished regions, green = regions being
 revealed (the ring decides in the shader). `?finePulseMs=3000` slows the sweep for inspection;
 `?fineVoid=coarse` brings back the coarse-dot field. `frames/blue-*-sheet.png`.
+
+## Update (ka, 2 Dec): sparse point cloud plus a matching floor grid (default `void: "cloud"`)
+
+Unloaded space shows the coarse point cloud of every unrevealed leaf (walls, columns, exhibits: the
+second stream at 5% splat size, 80% opacity) together with the floor grid restyled to match it
+(1.5 m spacing, 3.5 cm points, neutral grey-white at 55%, a gentler bob), over the dark blue void.
+`?fineVoid=grid` / `coarse` give either layer alone. `frames/cloud-*.{jpg,png}`.

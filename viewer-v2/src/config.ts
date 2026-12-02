@@ -290,7 +290,7 @@ export async function loadConfig(search = window.location.search, base?: ViewerC
           ...(num(q.get("fineRegionDepth")) !== undefined && { regionDepth: num(q.get("fineRegionDepth")) }),
           ...(num(q.get("fineDots")) !== undefined && { dotScale: num(q.get("fineDots")) }),
           ...(num(q.get("finePulseMs")) !== undefined && { pulseMs: num(q.get("finePulseMs")) }),
-          ...((q.get("fineVoid") === "grid" || q.get("fineVoid") === "coarse") && { void: q.get("fineVoid") as "grid" | "coarse" }),
+          ...(["cloud", "grid", "coarse"].includes(q.get("fineVoid") ?? "") && { void: q.get("fineVoid") as "cloud" | "grid" | "coarse" }),
         };
 
   return {

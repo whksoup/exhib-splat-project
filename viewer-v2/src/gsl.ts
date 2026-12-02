@@ -513,7 +513,12 @@ export function revealStyle(root: THREE.Object3D, mask: CoverageMask): void {
  * `extent` world units, bobbing gently like buoys. Points vanish where the capture is drawn and
  * glow at the pulse edge. One instanced mesh; `spacing` and `size` in world units.
  */
-export function createPointGrid(opts: { centre: THREE.Vector2; extent: number; spacing: number; size: number; y: number; bob: number }, mask: CoverageMask | null): THREE.InstancedMesh {
+export function createPointGrid(
+  opts: { centre: THREE.Vector2; extent: number; spacing: number; size: number; y: number; bob: number; color?: [number, number, number]; opacity?: number },
+  mask: CoverageMask | null,
+): THREE.InstancedMesh {
+  const [cr, cg, cb] = opts.color ?? [0.55, 0.72, 1.0];
+  const alpha = opts.opacity ?? 0.75;
   const n = Math.max(2, Math.floor((opts.extent * 2) / opts.spacing));
   const geo = new THREE.OctahedronGeometry(opts.size, 0);
   const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
@@ -524,11 +529,11 @@ export function createPointGrid(opts: { centre: THREE.Vector2; extent: number; s
   const fade = float(1).sub(smoothstep(float(opts.extent * 0.4), float(opts.extent), positionWorld.xz.distance(uniform(opts.centre))));
   if (mask) {
     const { covered, band } = pulseCoverage(mask);
-    mat.opacityNode = max(float(1).sub(covered).mul(fade).mul(0.75), band);
-    mat.colorNode = mix(vec3(0.55, 0.72, 1.0), vec3(SHIMMER.r, SHIMMER.g, SHIMMER.b).mul(2), band);
+    mat.opacityNode = max(float(1).sub(covered).mul(fade).mul(alpha), band);
+    mat.colorNode = mix(vec3(cr, cg, cb), vec3(SHIMMER.r, SHIMMER.g, SHIMMER.b).mul(2), band);
   } else {
-    mat.opacityNode = fade.mul(0.75);
-    mat.colorNode = vec3(0.55, 0.72, 1.0);
+    mat.opacityNode = fade.mul(alpha);
+    mat.colorNode = vec3(cr, cg, cb);
   }
   const mesh = new THREE.InstancedMesh(geo, mat, n * n);
   const m = new THREE.Matrix4();

@@ -53,8 +53,8 @@ export interface FineStreamOptions {
   mode?: "region" | "radius";
   /** Region mode: regions are LoD-tree subtrees at this depth. */
   regionDepth?: number;
-  /** Region mode: unloaded space as a bobbing point grid over a dark void, or as coarse-level dots. */
-  void?: "grid" | "coarse";
+  /** Region mode, unloaded space: "cloud" = the coarse point cloud plus a matching floor grid over a dark void; "grid" = floor grid only; "coarse" = point cloud only. */
+  void?: "cloud" | "grid" | "coarse";
   /** Region mode: how long the reveal ring takes to sweep a region. */
   pulseMs?: number;
   /** Region mode: splat size factor and opacity of the unloaded-space dots ("coarse"). */
@@ -75,7 +75,7 @@ const DEFAULTS: Required<FineStreamOptions> = {
   far: "sparse",
   mode: "region",
   regionDepth: 3,
-  void: "grid",
+  void: "cloud",
   pulseMs: 600,
   dotScale: 0.05,
   dotOpacity: 0.8,
