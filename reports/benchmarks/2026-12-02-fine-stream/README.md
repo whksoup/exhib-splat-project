@@ -126,3 +126,11 @@ second stream at 5% splat size, 80% opacity) together with the floor grid restyl
 
 Load-in speed: `animSpeed` (`?fineAnimSpeed=`, default 0.5 since ka asked for half speed) divides the pulse
 sweep (600 ms at speed 1, so 1.2 s), the L0 fade (150 ms -> 300 ms) and the point-cloud fade (350 ms -> 700 ms).
+
+## Update (ka, 2 Dec): look-ahead loading (`prefetchM`, `?finePrefetch=`, default 8 m)
+
+Any region found under the visitor or under points on rings 4 m and 8 m around them starts loading
+and pulses in when ready; a region stays until no longer found within prefetchM + exitM. On the
+spawn -> room-centre walk (32 m in 8 s): with 0 m, regions 4 and 1 finished loading 1.5 s and 1.5 s
+after the visitor entered them; with 8 m, region 4 was already shown at spawn and region 1 was shown
+1.2 s before the visitor entered it. Spawn cost: 8 files / 62 MB instead of 4 / 29 MB.

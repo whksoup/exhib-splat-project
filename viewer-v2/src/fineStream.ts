@@ -57,6 +57,8 @@ export interface FineStreamOptions {
   void?: "cloud" | "grid" | "coarse";
   /** Region mode: how long the reveal ring takes to sweep a region, at animSpeed 1. */
   pulseMs?: number;
+  /** Region mode: start loading any region within this many metres of the visitor (0 = only the one they are in). */
+  prefetchM?: number;
   /** Region mode: speed of the load-in (pulse sweep and fades); 0.5 = half speed. Durations divide by it. */
   animSpeed?: number;
   /** Region mode: splat size factor and opacity of the unloaded-space dots ("coarse"). */
@@ -80,6 +82,7 @@ const DEFAULTS: Required<FineStreamOptions> = {
   void: "cloud",
   pulseMs: 600,
   animSpeed: 0.5,
+  prefetchM: 8,
   dotScale: 0.05,
   dotOpacity: 0.8,
   anim: "grow",
@@ -258,7 +261,7 @@ export class FineStream {
     });
     if (this.opts.mode === "region") {
       this.opts.far = "none";
-      this.pulse = new RegionPulse(this.leaves, this.metresPerUnit, this.scene, this.opts.exitM, this.opts.pulseMs / this.opts.animSpeed);
+      this.pulse = new RegionPulse(this.leaves, this.metresPerUnit, this.scene, this.opts.exitM, this.opts.pulseMs / this.opts.animSpeed, this.opts.prefetchM);
       this.internals.fadeDurationMs = 150 / this.opts.animSpeed;
     }
     this.setLodLists();
@@ -334,6 +337,7 @@ export class FineStream {
     if (this.pulse) {
       const pulse = this.pulse;
       pulse.exitM = this.opts.exitM;
+      pulse.prefetchM = this.opts.prefetchM;
       pulse.update(this.camPos, now, (id) => this.internals.leaves.get(id)?.current?.range.level === 0);
       const l0: { batch: object; leafIds: number[] }[] = [];
       this.internals.chunks.forEach((chunk, file) => {

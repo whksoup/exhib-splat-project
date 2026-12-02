@@ -61,6 +61,7 @@
     "dotOpacity": 0.8,
     "void": "cloud",
     "animSpeed": 0.5,
-    "pulseMs": 600
+    "pulseMs": 600,
+    "prefetchM": 8
   }
 }

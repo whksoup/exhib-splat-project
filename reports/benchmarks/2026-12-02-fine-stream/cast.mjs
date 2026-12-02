@@ -52,6 +52,7 @@ try {
     }
     await sleep(20);
   }
+  if (process.env.FINAL) console.log(JSON.stringify((await send('Runtime.evaluate', { expression: process.env.FINAL, returnByValue: true }))?.result?.result?.value));
   await send('Page.stopScreencast');
   frames.forEach((f, i) => fs.writeFileSync(path.join(out, `f${String(i).padStart(3, '0')}-${f.s.toFixed(2)}s.jpg`), Buffer.from(f.data, 'base64')));
   console.log(JSON.stringify({ allFrames, frames: frames.length, first: frames[0]?.s, last: frames.at(-1)?.s }));

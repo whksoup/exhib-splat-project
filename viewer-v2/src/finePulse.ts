@@ -81,6 +81,7 @@ export class RegionPulse {
     scene: THREE.Scene,
     public exitM: number,
     public pulseMs = PULSE_MS,
+    public prefetchM = 8,
   ) {
     for (const l of leaves) (this.regions[l.region] ??= []).push(l.id);
     this.holder.name = "fine-pulse-sdfs";
@@ -103,11 +104,21 @@ export class RegionPulse {
     return best >= 0 ? best : near;
   }
 
-  private regionDistM(region: number, p: THREE.Vector3): number {
-    let d = Infinity;
-    for (const id of this.regions[region]) d = Math.min(d, xzDist(this.leaves[id].box, p.x, p.z));
-    return d * this.metresPerUnit;
+  /** Regions under the visitor and under points on two rings around them (radius r and r/2, metres). */
+  regionsNear(p: THREE.Vector3, rM: number): Set<number> {
+    const out = new Set<number>([this.regionAt(p)]);
+    const q = new THREE.Vector3();
+    for (const f of [0.5, 1])
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const r = (rM * f) / this.metresPerUnit;
+        out.add(this.regionAt(q.set(p.x + Math.cos(a) * r, p.y, p.z + Math.sin(a) * r)));
+      }
+    out.delete(-1);
+    return out;
   }
+
+
 
   /** Leaves to load at L0: every leaf of every active region, current region first, nearest first. */
   wanted(p: THREE.Vector3): number[] {
@@ -128,9 +139,15 @@ export class RegionPulse {
   update(p: THREE.Vector3, now: number, attached: (leaf: number) => boolean): void {
     const cur = this.regionAt(p);
     this.current = cur;
-    if (cur >= 0 && !this.active.has(cur)) this.active.set(cur, { id: cur, durationMs: 0, phase: "loading", t0: 0, centre: new THREE.Vector2(), reach: 0 });
+    // Look ahead: any region found within prefetchM of the visitor starts loading (and pulses when
+    // ready), so the next area is there before they reach it. Regions stay until no longer found
+    // within prefetchM + exitM.
+    const near = this.regionsNear(p, this.prefetchM);
+    const keep = this.regionsNear(p, this.prefetchM + this.exitM);
+    for (const r of [cur, ...near])
+      if (r >= 0 && !this.active.has(r)) this.active.set(r, { id: r, durationMs: 0, phase: "loading", t0: 0, centre: new THREE.Vector2(), reach: 0 });
     for (const [id, st] of this.active) {
-      if (id === cur || this.regionDistM(id, p) <= this.exitM) continue;
+      if (id === cur || keep.has(id)) continue;
       this.active.delete(id);
       st.ring?.removeFromParent();
       for (const leaf of this.regions[id]) this.revealed.delete(leaf);
