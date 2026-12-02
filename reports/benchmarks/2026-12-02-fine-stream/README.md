@@ -175,3 +175,20 @@ build speed. Triangles reach a point at activation + behindS/2 + distance / spee
 triangle fades exactly as the splat front reaches it. The old player-centred pulse (and minBuildMs)
 only applies with triangles off. Panel: "Lead ahead of you" and "Splats trail triangles by".
 `frames/tess-construct-sheet.png` (shimmer off, as ka runs it).
+
+## Update (ka, 2 Dec): presets; "density" (sparse to dense from real levels) is the default
+
+ka: the triangles are generated, not drawn (the capture has no topology), so the reconstruction reads
+as artificial. Presets (`?finePreset=`, or the P panel's switch buttons, which reload):
+
+- `density` (default, `src/fineDensity.ts`): every point shown is a real splat centre, and the
+  point count rises along one front at the triangle preset's speed: the coarse cloud as tiny dots
+  (~1M in the room) -> the mid level (L1, ~4M) as points at 10% size -> optionally L1 at full size
+  -> full detail (L0, ~17M). Each step is its own GSL stream revealed behind a cylinder SDF front
+  (shows inside its front, hides inside the next); the dots hide inside the first front; the last
+  front is the coupled pulse, so the floor and dots follow it. Shimmer off by default.
+- `triangles`: the previous turn's look, kept for stakeholder review: triangle build (span 0.4 m)
+  with the splats following the same front, blue shimmer on.
+
+Specs walk (1 run each): density 256 MB vs triangles 199 MB (+57 MB: the L1 files), GPU 2.62 / 3.41
+ms (p50 / p95) vs 2.82 / 3.54, GPU memory 812 vs 668 MB, CPU 1.69 vs 1.39 GB. `frames/density-sheet.png`.

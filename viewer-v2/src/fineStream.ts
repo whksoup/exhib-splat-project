@@ -59,6 +59,8 @@ export interface FineStreamOptions {
   pulseMs?: number;
   /** Region mode: start loading any region within this many metres of the visitor (0 = only the one they are in). */
   prefetchM?: number;
+  /** Region mode look: "density" = sparse-to-dense from the real LoD levels (fineDensity.ts); "triangles" = triangle build + blue pulse (fineTess.ts). */
+  preset?: "density" | "triangles";
   /** Region mode: build the space in world-space triangles before the splats arrive (src/fineTess.ts). */
   build?: "tess" | "none";
   /** Region mode, build "tess": the pulse waits at least this long (at animSpeed 1) after a region activates. */
@@ -87,6 +89,7 @@ const DEFAULTS: Required<FineStreamOptions> = {
   pulseMs: 600,
   animSpeed: 0.5,
   prefetchM: 8,
+  preset: "density",
   build: "tess",
   minBuildMs: 1500,
   dotScale: 0.05,
@@ -269,6 +272,8 @@ export class FineStream {
     if (this.opts.mode === "region") {
       this.opts.far = "none";
       this.pulse = new RegionPulse(this.leaves, this.metresPerUnit, this.scene, this.opts.exitM, this.opts.pulseMs / this.opts.animSpeed, this.opts.prefetchM, this.opts.build === "tess" ? this.opts.minBuildMs / this.opts.animSpeed : 0);
+      // The triangles preset keeps its blue pulse; sparse to dense starts without the shimmer.
+      this.pulse.shimmer = this.opts.preset === "triangles";
       this.internals.fadeDurationMs = 150 / this.opts.animSpeed;
     }
     this.setLodLists();

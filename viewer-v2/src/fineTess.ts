@@ -200,9 +200,7 @@ export class TessLayer {
     const pulse = this.pulse();
     if (!pulse) return;
     // Couple the splat reveal to this build: same front, splats trailing by splatLagS.
-    pulse.coupled = P.enabled
-      ? { v: (P.buildSpeedM * P.animSpeed) / this.metresPerUnit, half: P.behindS / P.animSpeed / 2, lag: P.splatLagS / P.animSpeed }
-      : null;
+    if (P.enabled) pulse.coupled = { v: (P.buildSpeedM * P.animSpeed) / this.metresPerUnit, half: P.behindS / P.animSpeed / 2, lag: P.splatLagS / P.animSpeed };
     if (now - this.lastHarvest > 250) {
       this.lastHarvest = now;
       const added = this.harvest();

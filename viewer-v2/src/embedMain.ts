@@ -95,7 +95,8 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
       const fine = new FineStream(stream, metaUrl, config.navigation.metresPerUnit ?? 1, fineOpts, v.scene, mask, v.gsl!.splatRenderer);
       v.onFrame.push(({ now }) => fine.update(v.camera, now));
       const cloud = fine.opts.void === "cloud";
-      const ctl: { grid?: THREE.Object3D; dots?: InstanceType<typeof DotsLayer>; tess?: import("./fineTess").TessLayer } = {};
+      const ctl: { grid?: THREE.Object3D; dots?: InstanceType<typeof DotsLayer>; tess?: import("./fineTess").TessLayer; density?: import("./fineDensity").DensityBuild } = {};
+      const density = fine.opts.preset === "density";
       const tessReady = fine.opts.mode === "region" && (fine.opts.void === "coarse" || cloud) ? import("./fineTess") : null;
       if (fine.opts.mode === "region" && (fine.opts.void === "grid" || cloud)) {
         // Unloaded space as a dark blue void with a bobbing point grid on the floor plane.
@@ -122,10 +123,31 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
         const dots = new DotsLayer(dotsStream as typeof stream, () => fine.pulse, fine.opts.dotScale, fine.opts.dotOpacity, fine.opts.animSpeed);
         v.onFrame.push(() => dots.update());
         ctl.dots = dots;
+        if (density) {
+          // Sparse to dense from the capture's own levels: coarse and mid streams revealed behind one front.
+          const coarseStream = v.gsl!.addStream(entry.spec.url, v.camera, (msg) => v.errors.push(msg));
+          const midStream = v.gsl!.addStream(entry.spec.url, v.camera, (msg) => v.errors.push(msg));
+          v.root.add(coarseStream.group, midStream.group);
+          void import("./fineDensity").then(({ DensityBuild, LevelLayer }) => {
+            const build = new DensityBuild(
+              () => fine.pulse,
+              // The denser point step and the optional full-size step both use the mid level (L1).
+              new LevelLayer(coarseStream as typeof stream, 1),
+              new LevelLayer(midStream as typeof stream, 1),
+              dots as unknown as ConstructorParameters<typeof DensityBuild>[3],
+              config.navigation.metresPerUnit ?? 1,
+              v.scene,
+              { animSpeed: fine.opts.animSpeed },
+            );
+            ctl.density = build;
+            // Before fine.update, so the pulse sees this front's geometry when a region activates.
+            v.onFrame.unshift(({ now }) => build.update(v.camera.position, now));
+          });
+        }
         {
           // Build the space in world-space triangles from the same coarse cloud (off: fineBuild=none, or the P panel).
           void tessReady!.then(({ TessLayer }) => {
-            const tess = new TessLayer(dotsStream, () => fine.pulse, config.navigation.metresPerUnit ?? 1, { animSpeed: fine.opts.animSpeed, enabled: fine.opts.build === "tess" });
+            const tess = new TessLayer(dotsStream, () => fine.pulse, config.navigation.metresPerUnit ?? 1, { animSpeed: fine.opts.animSpeed, enabled: !density && fine.opts.build === "tess" });
             ctl.tess = tess;
             v.scene.add(tess.mesh);
             v.onFrame.push(({ now }) => tess.update(v.camera, now));
@@ -277,16 +299,32 @@ export function connectWalk(host: WalkHost, nav: Navigation, ui: HTMLElement, co
   tellParent({ type: READY_MESSAGE });
 }
 
+/** Reload with another region-mode look (the panel's settings are not kept). */
+function switchPreset(preset: "density" | "triangles"): void {
+  const q = new URLSearchParams(location.search);
+  q.set("finePreset", preset);
+  location.search = q.toString();
+}
+
 /** The P panel's controls for the fine-streaming pilot (region mode). */
 function fineControls(
   fine: import("./fineStream").FineStream,
-  ctl: { grid?: THREE.Object3D; dots?: import("./finePulse").DotsLayer; tess?: import("./fineTess").TessLayer },
+  ctl: { grid?: THREE.Object3D; dots?: import("./finePulse").DotsLayer; tess?: import("./fineTess").TessLayer; density?: import("./fineDensity").DensityBuild },
 ): import("./fineDebug").Control[] {
   const o = fine.opts;
   const pulse = fine.pulse!;
   const tp = () => ctl.tess?.params;
   return [
     { kind: "button", label: "Replay load-in", run: () => pulse.replay() },
+    { kind: "heading", label: `Preset: ${o.preset === "density" ? "sparse to dense" : "triangles + pulse"}` },
+    { kind: "button", label: "Switch to sparse to dense", run: () => switchPreset("density") },
+    { kind: "button", label: "Switch to triangles + pulse", run: () => switchPreset("triangles") },
+    { kind: "heading", label: "Sparse to dense" },
+    { kind: "range", label: "Denser points size (mid level)", min: 0.02, max: 1, step: 0.01, get: () => ctl.density?.params.pointScale ?? 0, set: (v) => ctl.density && (ctl.density.params.pointScale = v) },
+    { kind: "toggle", label: "Extra step: mid level at full size", get: () => ctl.density?.params.useMid ?? false, set: (v) => ctl.density && (ctl.density.params.useMid = v) },
+    { kind: "range", label: "Front speed", min: 2, max: 60, step: 1, unit: " m/s", get: () => ctl.density?.params.buildSpeedM ?? 0, set: (v) => ctl.density && (ctl.density.params.buildSpeedM = v) },
+    { kind: "range", label: "Points show for (before next step)", min: 0.1, max: 4, step: 0.05, unit: " s", get: () => ctl.density?.params.lagMidS ?? 0, set: (v) => ctl.density && (ctl.density.params.lagMidS = v) },
+    { kind: "range", label: "Before full detail", min: 0.1, max: 4, step: 0.05, unit: " s", get: () => ctl.density?.params.lagFullS ?? 0, set: (v) => ctl.density && (ctl.density.params.lagFullS = v) },
     { kind: "heading", label: "Timing" },
     {
       kind: "range", label: "Load-in speed", min: 0.1, max: 2, step: 0.05, get: () => o.animSpeed,
@@ -294,6 +332,7 @@ function fineControls(
         fine.setAnimSpeed(s);
         ctl.dots?.setAnimSpeed(s);
         if (tp()) tp()!.animSpeed = s;
+        if (ctl.density) ctl.density.params.animSpeed = s;
       },
     },
     { kind: "range", label: "Pulse sweep (at speed 1)", min: 100, max: 3000, step: 50, unit: " ms", get: () => o.pulseMs, set: (v) => ((o.pulseMs = v), fine.setAnimSpeed(o.animSpeed)) },

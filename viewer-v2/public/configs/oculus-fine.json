@@ -64,6 +64,7 @@
     "pulseMs": 600,
     "prefetchM": 8,
     "build": "tess",
-    "minBuildMs": 1500
+    "minBuildMs": 1500,
+    "preset": "density"
   }
 }

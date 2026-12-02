@@ -16,7 +16,7 @@ const out = path.join(here, 'specs');
 fs.mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const Q = 'config=configs/oculus-fine.json&embedded=1&space=b2&fineHud=0';
-const VARIANTS = { stock: `${Q}&fine=0`, fine: Q, notess: `${Q}&fineBuild=none` };
+const VARIANTS = { stock: `${Q}&fine=0`, fine: Q, notess: `${Q}&fineBuild=none`, triangles: `${Q}&finePreset=triangles` };
 
 const MPU = 7.375, SPEED = 2.2 / MPU, Y = -0.167;
 const SPAWN = [-5.369, 6.973], MIMUS_VIEW = [-5.62, 7.284], CENTRE = [-2.8, 3.75];
