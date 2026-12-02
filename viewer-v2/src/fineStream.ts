@@ -53,7 +53,11 @@ export interface FineStreamOptions {
   mode?: "region" | "radius";
   /** Region mode: regions are LoD-tree subtrees at this depth. */
   regionDepth?: number;
-  /** Region mode: splat size factor and opacity of the unloaded-space dots. */
+  /** Region mode: unloaded space as a bobbing point grid over a dark void, or as coarse-level dots. */
+  void?: "grid" | "coarse";
+  /** Region mode: how long the reveal ring takes to sweep a region. */
+  pulseMs?: number;
+  /** Region mode: splat size factor and opacity of the unloaded-space dots ("coarse"). */
   dotScale?: number;
   dotOpacity?: number;
   /** Load-in treatment for fine leaves (src/fineAnim.ts). */
@@ -71,6 +75,8 @@ const DEFAULTS: Required<FineStreamOptions> = {
   far: "sparse",
   mode: "region",
   regionDepth: 3,
+  void: "grid",
+  pulseMs: 600,
   dotScale: 0.05,
   dotOpacity: 0.8,
   anim: "grow",
@@ -249,7 +255,7 @@ export class FineStream {
     });
     if (this.opts.mode === "region") {
       this.opts.far = "none";
-      this.pulse = new RegionPulse(this.leaves, this.metresPerUnit, this.scene, this.opts.exitM);
+      this.pulse = new RegionPulse(this.leaves, this.metresPerUnit, this.scene, this.opts.exitM, this.opts.pulseMs);
       this.internals.fadeDurationMs = 150;
     }
     this.setLodLists();
@@ -331,6 +337,7 @@ export class FineStream {
         if (chunk.batch && (this.fileLevel.get(file) ?? 0) === 0) l0.push({ batch: chunk.batch, leafIds: this.leaves.filter((l) => l.fine.file === file).map((l) => l.id) });
       });
       pulse.applyEdits(l0);
+      this.updateMask();
       return;
     }
     const batches: { batch: object; level: number; boxes: THREE.Box3[] }[] = [];
@@ -408,7 +415,9 @@ export class FineStream {
         for (let x = 0; x < MASK_RES; x++) {
           const wx = mask.min.x + ((x + 0.5) / MASK_RES) * mask.size.x;
           const wz = mask.min.y + ((z + 0.5) / MASK_RES) * mask.size.y;
-          data[(z * MASK_RES + x) * 4] = cov.covered(wx, wz) ? 255 : 0;
+          const o = (z * MASK_RES + x) * 4;
+          data[o] = cov.shown(wx, wz) ? 255 : 0;
+          data[o + 1] = cov.pulsing(wx, wz) ? 255 : 0;
         }
       mask.texture.needsUpdate = true;
       return;

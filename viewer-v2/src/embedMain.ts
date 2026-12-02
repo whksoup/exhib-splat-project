@@ -7,7 +7,7 @@
  * runs on a WalkHost: the viewer-v2 Viewer (Spark / GSL) by default, or the
  * SuperSplat viewer with `?renderer=supersplat` (src/supersplatWalk.ts).
  */
-import type * as THREE from "three";
+import * as THREE from "three";
 import { effectiveBudget, type ViewerConfig } from "./config";
 import { resolveDevice, type DeviceInfo } from "./device";
 import {
@@ -94,7 +94,21 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
       const metaUrl = new URL(entry.spec.url, location.href).href;
       const fine = new FineStream(stream, metaUrl, config.navigation.metresPerUnit ?? 1, fineOpts, v.scene, mask, v.gsl!.splatRenderer);
       v.onFrame.push(({ now }) => fine.update(v.camera, now));
-      if (fine.opts.mode === "region") {
+      if (fine.opts.mode === "region" && fine.opts.void === "grid") {
+        // Unloaded space as a dark blue void with a bobbing point grid on the floor plane.
+        const mpu = config.navigation.metresPerUnit ?? 1;
+        v.scene.background = new THREE.Color(0x050b1c);
+        void fine.whenReady.then(async () => {
+          const { createPointGrid } = await import("./gsl");
+          const c = new THREE.Vector2(mask.min.x + mask.size.x / 2, mask.min.y + mask.size.y / 2);
+          const grid = createPointGrid(
+            { centre: c, extent: 300 / mpu, spacing: 2 / mpu, size: 0.07 / mpu, y: (config.navigation.fallbackFloorY ?? 0) + 0.03 / mpu, bob: 0.12 / mpu },
+            mask,
+          );
+          v.scene.add(grid);
+        });
+      }
+      if (fine.opts.mode === "region" && fine.opts.void === "coarse") {
         // Unloaded space as sparse dots: a second stream over the same model, coarsest level only.
         const dotsStream = v.gsl!.addStream(entry.spec.url, v.camera, (msg) => v.errors.push(msg));
         v.root.add(dotsStream.group);

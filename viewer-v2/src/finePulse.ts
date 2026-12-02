@@ -19,12 +19,23 @@
  */
 import * as THREE from "three";
 import { SplatEdit, SplatEditRgbaBlendMode, SplatEditSdf, SplatEditSdfType, type SogStreamScheduler } from "gaussian-splat-lite";
+import { pulseFx } from "./gsl";
 
-/** Ring speed over the floor, metres per second. */
-export const PULSE_SPEED_M = 14;
+/** How long the ring takes to sweep a region. */
+export const PULSE_MS = 600;
+/** Shimmer band width at the ring's edge, metres. */
+const SHIMMER_M = 1.5;
+/** Shimmer tint, multiplied into the splats' colour inside the band (an inverse ring cancels it behind the band). */
+const SHIMMER = { r: 0.25, g: 0.6, b: 1.8 };
 /** SDFs are full height: half-height in world units. */
 const TALL = 50;
 const easeOut = (u: number) => 1 - (1 - u) ** 3;
+/** Multiply-mode colours: GSL multiplies rgb by the given value. */
+const tint = (k: number) => ({ r: 1 + (SHIMMER.r - 1) * k, g: 1 + (SHIMMER.g - 1) * k, b: 1 + (SHIMMER.b - 1) * k });
+const inverseTint = (k: number) => {
+  const t = tint(k);
+  return { r: 1 / t.r, g: 1 / t.g, b: 1 / t.b };
+};
 
 export interface PulseLeaf {
   id: number;
@@ -46,6 +57,8 @@ interface RegionState {
   centre: THREE.Vector2;
   reach: number;
   ring?: SplatEditSdf;
+  glowOuter?: SplatEditSdf;
+  glowInner?: SplatEditSdf;
 }
 
 /** Floor-plane distance (world units) from a point to a box. */
@@ -60,14 +73,14 @@ export class RegionPulse {
   private readonly active = new Map<number, RegionState>();
   private readonly holder = new THREE.Group();
   private readonly boxSdf = new Map<number, SplatEditSdf>();
-  private readonly batchState = new WeakMap<object, { edit: SplatEdit; key: string }>();
+  private readonly batchState = new WeakMap<object, { edit: SplatEdit; glowA: SplatEdit; glowB: SplatEdit; key: string }>();
 
   constructor(
     private readonly leaves: PulseLeaf[],
     private readonly metresPerUnit: number,
     scene: THREE.Scene,
     public exitM: number,
-    public pulseSpeedM = PULSE_SPEED_M,
+    public pulseMs = PULSE_MS,
   ) {
     for (const l of leaves) (this.regions[l.region] ??= []).push(l.id);
     this.holder.name = "fine-pulse-sdfs";
@@ -122,6 +135,7 @@ export class RegionPulse {
       st.ring?.removeFromParent();
       for (const leaf of this.regions[id]) this.revealed.delete(leaf);
     }
+    pulseFx.active.value = 0;
     for (const st of this.active.values()) {
       const leaves = this.regions[st.id];
       if (st.phase === "loading" && leaves.every(attached)) {
@@ -136,17 +150,37 @@ export class RegionPulse {
           st.reach = Math.max(st.reach, Math.hypot(c.x - p.x, c.z - p.z));
         }
         st.reach += 10 / this.metresPerUnit;
-        st.durationMs = ((st.reach * this.metresPerUnit) / this.pulseSpeedM) * 1000;
+        st.durationMs = this.pulseMs;
         st.ring = new SplatEditSdf({ type: SplatEditSdfType.CYLINDER, radius: 0, opacity: 0 });
         st.ring.position.set(p.x, p.y, p.z);
         st.ring.scale.set(1, TALL, 1);
         this.holder.add(st.ring);
+        // Shimmer: add blue inside the ring, take it away again inside a slightly smaller ring.
+        st.glowOuter = new SplatEditSdf({ type: SplatEditSdfType.CYLINDER, radius: 0, color: tint(1) });
+        st.glowInner = new SplatEditSdf({ type: SplatEditSdfType.CYLINDER, radius: 0, color: inverseTint(1) });
+        for (const g of [st.glowOuter, st.glowInner]) {
+          g.position.copy(st.ring.position);
+          g.scale.set(1, TALL, 1);
+          this.holder.add(g);
+        }
       }
       if (st.phase !== "pulsing") continue;
       const u = Math.min(1, (now - st.t0) / st.durationMs);
       const r = st.reach * (0.25 * easeOut(u) + 0.75 * u);
       st.ring!.radius = Math.max(1e-4, r);
       st.ring!.updateMatrixWorld(true);
+      const w = SHIMMER_M / this.metresPerUnit;
+      const flicker = 0.75 + 0.25 * Math.sin(now / 23) * Math.sin(now / 41);
+      st.glowOuter!.radius = Math.max(1e-4, r);
+      st.glowInner!.radius = Math.max(1e-4, r - w);
+      st.glowOuter!.color = tint(flicker);
+      st.glowInner!.color = inverseTint(flicker);
+      st.glowOuter!.updateMatrixWorld(true);
+      st.glowInner!.updateMatrixWorld(true);
+      pulseFx.centre.value.set(st.centre.x, st.centre.y);
+      pulseFx.radius.value = r;
+      pulseFx.width.value = w;
+      pulseFx.active.value = 1;
       // A leaf counts as reached when the ring passes its footprint centre (leaf boxes overlap a lot).
       const c = new THREE.Vector3();
       for (const id of leaves) {
@@ -156,8 +190,8 @@ export class RegionPulse {
       if (u >= 1) {
         st.phase = "shown";
         for (const id of leaves) this.revealed.add(id);
-        st.ring!.removeFromParent();
-        st.ring = undefined;
+        for (const sdf of [st.ring, st.glowOuter, st.glowInner]) sdf?.removeFromParent();
+        st.ring = st.glowOuter = st.glowInner = undefined;
       }
     }
   }
@@ -167,7 +201,14 @@ export class RegionPulse {
     for (const { batch: b, leafIds } of batches) {
       const batch = b as Batch;
       const rings: SplatEditSdf[] = [];
-      for (const st of this.active.values()) if (st.ring && leafIds.some((id) => this.leaves[id].region === st.id)) rings.push(st.ring);
+      const glowOut: SplatEditSdf[] = [];
+      const glowIn: SplatEditSdf[] = [];
+      for (const st of this.active.values())
+        if (st.ring && leafIds.some((id) => this.leaves[id].region === st.id)) {
+          rings.push(st.ring);
+          glowOut.push(st.glowOuter!);
+          glowIn.push(st.glowInner!);
+        }
       // Boxes only for leaves of finished regions: during a pulse the ring alone decides.
       const shownHere = leafIds.filter((id) => this.active.get(this.leaves[id].region)?.phase === "shown");
       const activeHere = leafIds.filter((id) => this.active.has(this.leaves[id].region));
@@ -185,34 +226,33 @@ export class RegionPulse {
       const sdfs = [...shownHere.map((id) => this.box(id)), ...rings];
       // An empty union would show everything: hide with a zero-size box far away instead.
       if (sdfs.length === 0) sdfs.push(this.nothing());
-      const edit = prev?.edit ?? new SplatEdit({ rgbaBlendMode: SplatEditRgbaBlendMode.MULTIPLY_RGBA, invert: true, softEdge: 0.05 });
-      edit.sdfs = sdfs;
-      batch.edits = [edit];
-      this.batchState.set(batch, { edit, key });
+      const st0 = prev ?? {
+        edit: new SplatEdit({ rgbaBlendMode: SplatEditRgbaBlendMode.MULTIPLY_RGBA, invert: true, softEdge: 0.05 }),
+        glowA: new SplatEdit({ rgbaBlendMode: SplatEditRgbaBlendMode.MULTIPLY_RGBA, softEdge: 0.08 }),
+        glowB: new SplatEdit({ rgbaBlendMode: SplatEditRgbaBlendMode.MULTIPLY_RGBA, softEdge: 0.08 }),
+        key,
+      };
+      st0.edit.sdfs = sdfs;
+      st0.glowA.sdfs = glowOut;
+      st0.glowB.sdfs = glowIn;
+      st0.key = key;
+      batch.edits = glowOut.length ? [st0.edit, st0.glowA, st0.glowB] : [st0.edit];
+      this.batchState.set(batch, st0);
     }
   }
 
-  /** Floor coverage: 1 over finished regions, and inside the ring over pulsing ones. Returns a key that changes with it. */
-  coverage(): { key: string; covered: (x: number, z: number) => boolean } {
+  /** Coverage mask channels: finished regions (red) and regions being revealed (green, the ring decides in the shader). */
+  coverage(): { key: string; shown: (x: number, z: number) => boolean; pulsing: (x: number, z: number) => boolean } {
     const shown: THREE.Box3[] = [];
-    const pulsing: { boxes: THREE.Box3[]; cx: number; cz: number; r: number }[] = [];
+    const pulsing: THREE.Box3[] = [];
     let key = "";
     for (const st of this.active.values()) {
       const boxes = this.regions[st.id].map((id) => this.leaves[id].box);
-      if (st.phase === "shown") {
-        shown.push(...boxes);
-        key += `s${st.id};`;
-      } else if (st.phase === "pulsing" && st.ring) {
-        pulsing.push({ boxes, cx: st.centre.x, cz: st.centre.y, r: st.ring.radius });
-        key += `p${st.id}:${st.ring.radius.toFixed(3)};`;
-      }
+      if (st.phase === "shown") (shown.push(...boxes), (key += `s${st.id};`));
+      else if (st.phase === "pulsing") (pulsing.push(...boxes), (key += `p${st.id};`));
     }
     const inside = (b: THREE.Box3, x: number, z: number) => x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z;
-    return {
-      key,
-      covered: (x, z) =>
-        shown.some((b) => inside(b, x, z)) || pulsing.some((p) => Math.hypot(x - p.cx, z - p.cz) <= p.r && p.boxes.some((b) => inside(b, x, z))),
-    };
+    return { key, shown: (x, z) => shown.some((b) => inside(b, x, z)), pulsing: (x, z) => pulsing.some((b) => inside(b, x, z)) };
   }
 
   private box(id: number): SplatEditSdf {

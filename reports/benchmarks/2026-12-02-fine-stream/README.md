@@ -104,3 +104,15 @@ SDF edit on each L0 batch), revealing splats and the floor; each leaf's dots fad
 its centre. Unloaded space: a second GSL stream draws every unrevealed leaf at L2 with splats at 5%
 size and 80% opacity (sparse dots). The old distance mode stays available with `?fineMode=radius`.
 `sheet.mjs` turns a cast into a contact sheet (`frames/pulse-*-sheet.png`).
+
+## Update (ka, 2 Dec): blue shimmer load-in (default `void: "grid"`, `pulseMs: 600`)
+
+Following ka's written description of a game's load-in (blue instead of gold). Unloaded space is a
+dark blue void (scene background) with a regular grid of tiny points on the floor plane, 2 m apart
+out to 300 m, bobbing gently (instanced octahedra, TSL sine waves over the grid indices). A region's
+reveal sweeps in 0.6 s: the ring edge is roughened with noise on the floor and grid, and carries a
+blue shimmer (splats: a multiply tint in a 1.5 m band via two cylinder SDF edits, the inner one
+cancelling the tint; floor/grid: a blue band in their shaders). Grid points vanish where the capture
+is drawn. The coverage mask now has two channels: red = finished regions, green = regions being
+revealed (the ring decides in the shader). `?finePulseMs=3000` slows the sweep for inspection;
+`?fineVoid=coarse` brings back the coarse-dot field. `frames/blue-*-sheet.png`.

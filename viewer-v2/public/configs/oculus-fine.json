@@ -58,6 +58,7 @@
     "mode": "region",
     "regionDepth": 3,
     "dotScale": 0.05,
-    "dotOpacity": 0.8
+    "dotOpacity": 0.8,
+    "void": "grid"
   }
 }

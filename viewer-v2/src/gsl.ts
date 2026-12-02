@@ -24,7 +24,7 @@
  */
 import * as THREE from "three";
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial, WebGPURenderer } from "three/webgpu";
-import { cameraPosition, float, positionWorld, smoothstep, texture, uniform } from "three/tsl";
+import { abs, cameraPosition, float, instanceIndex, max, mix, mx_noise_float, positionLocal, positionWorld, sin, smoothstep, step, texture, time, uniform, vec3 } from "three/tsl";
 import {
   GaussianSplatRenderer,
   RadStreamScheduler,
@@ -459,18 +459,85 @@ export function ghostStyle(root: THREE.Object3D, fade: [number, number] | null, 
 }
 
 /**
- * Show a mesh only where the capture is loaded (coverage mask texel above one half), e.g. the baked
- * floor loading in with the leaves above it. It stays opaque and writes depth where shown.
+ * The active pulse ring, shared by every shader that reacts to it (floor, point grid). World units.
+ * Updated by finePulse.ts each frame; `active` is 0 when no ring is moving.
+ */
+export const pulseFx = {
+  centre: uniform(new THREE.Vector2()),
+  radius: uniform(0),
+  /** Width of the shimmer band at the ring's edge. */
+  width: uniform(0.3),
+  active: uniform(0),
+  /** Scale of the edge's raggedness noise (per world unit). */
+  ragged: uniform(1.6),
+};
+const SHIMMER = new THREE.Color(0x4fa8ff);
+
+/**
+ * Coverage at this fragment: the mask's red channel (finished regions), or its green channel
+ * (regions being revealed) inside the ring, whose edge is roughened with noise. Also returns
+ * the shimmer band strength at the ring's moving edge.
+ */
+function pulseCoverage(mask: CoverageMask) {
+  const m = texture(mask.texture, positionWorld.xz.sub(uniform(mask.min)).div(uniform(mask.size)));
+  const d = positionWorld.xz.distance(pulseFx.centre);
+  const edge = pulseFx.radius.add(mx_noise_float(positionWorld.xz.mul(pulseFx.ragged).add(time.mul(0.7))).mul(pulseFx.width));
+  const inside = float(1).sub(step(edge, d));
+  const covered = max(m.r, m.g.mul(inside));
+  const band = m.g.mul(pulseFx.active).mul(float(1).sub(smoothstep(float(0), pulseFx.width.mul(1.5), abs(d.sub(edge)))));
+  return { covered, band };
+}
+
+/**
+ * Show a mesh only where the capture is loaded (coverage mask, ring included), e.g. the baked floor
+ * loading in with the leaves above it, with the blue shimmer on the moving edge. It stays opaque and
+ * writes depth where shown.
  */
 export function revealStyle(root: THREE.Object3D, mask: CoverageMask): void {
-  const coverage = texture(mask.texture, positionWorld.xz.sub(uniform(mask.min)).div(uniform(mask.size))).r;
+  const { covered, band } = pulseCoverage(mask);
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
     const old = mesh.material as THREE.MeshBasicMaterial;
     const mat = new MeshBasicNodeMaterial({ map: old.map ?? null, color: old.color ?? new THREE.Color(0xffffff), side: old.side });
-    mat.opacityNode = coverage;
+    mat.opacityNode = max(covered, band);
     mat.alphaTest = 0.5;
+    const base = old.map ? texture(old.map).rgb : vec3(1, 1, 1);
+    mat.colorNode = mix(base, vec3(SHIMMER.r, SHIMMER.g, SHIMMER.b).mul(1.6), band.mul(0.85));
     mesh.material = mat;
   });
+}
+
+/**
+ * The void before the room loads: a regular grid of tiny points on the floor plane, out to
+ * `extent` world units, bobbing gently like buoys. Points vanish where the capture is drawn and
+ * glow at the pulse edge. One instanced mesh; `spacing` and `size` in world units.
+ */
+export function createPointGrid(opts: { centre: THREE.Vector2; extent: number; spacing: number; size: number; y: number; bob: number }, mask: CoverageMask | null): THREE.InstancedMesh {
+  const n = Math.max(2, Math.floor((opts.extent * 2) / opts.spacing));
+  const geo = new THREE.OctahedronGeometry(opts.size, 0);
+  const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
+  const ix = instanceIndex.mod(n).toFloat();
+  const iz = instanceIndex.div(n).toFloat();
+  const bob = sin(time.mul(1.1).add(ix.mul(0.45))).mul(sin(time.mul(0.8).add(iz.mul(0.38)))).mul(opts.bob);
+  mat.positionNode = positionLocal.add(vec3(0, bob, 0));
+  const fade = float(1).sub(smoothstep(float(opts.extent * 0.4), float(opts.extent), positionWorld.xz.distance(uniform(opts.centre))));
+  if (mask) {
+    const { covered, band } = pulseCoverage(mask);
+    mat.opacityNode = max(float(1).sub(covered).mul(fade).mul(0.75), band);
+    mat.colorNode = mix(vec3(0.55, 0.72, 1.0), vec3(SHIMMER.r, SHIMMER.g, SHIMMER.b).mul(2), band);
+  } else {
+    mat.opacityNode = fade.mul(0.75);
+    mat.colorNode = vec3(0.55, 0.72, 1.0);
+  }
+  const mesh = new THREE.InstancedMesh(geo, mat, n * n);
+  const m = new THREE.Matrix4();
+  for (let z = 0; z < n; z++)
+    for (let x = 0; x < n; x++)
+      mesh.setMatrixAt(z * n + x, m.makeTranslation(opts.centre.x - opts.extent + x * opts.spacing, opts.y, opts.centre.y - opts.extent + z * opts.spacing));
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -1;
+  mesh.name = "fine-point-grid";
+  return mesh;
 }
