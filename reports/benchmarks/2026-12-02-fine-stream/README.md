@@ -165,3 +165,13 @@ Cost on the 44 s specs walk (region mode, 1 run each): GPU 2.82 ms p50 / 3.54 p9
   distances. Values are live, not saved.
 - `RegionPulse.replay()` forgets all regions so the current ones load in again from cache.
 `frames/debug-panel.jpg`, `frames/tess-span-1.2m-sheet.png` (replay with 1.2 m span, shimmer off).
+
+## Update (ka, 2 Dec): triangles construct the chunk (splats follow the same front)
+
+With triangles on, the region's splat reveal is coupled to the build: one front, a circle centred
+`buildSpeed * behindS / 2` ahead of where the visitor stood and looked at activation, growing at the
+build speed. Triangles reach a point at activation + behindS/2 + distance / speed; splats reach it
+`splatLagS` (0.9 s at speed 1) later, and not before the region's detail has loaded, and each
+triangle fades exactly as the splat front reaches it. The old player-centred pulse (and minBuildMs)
+only applies with triangles off. Panel: "Lead ahead of you" and "Splats trail triangles by".
+`frames/tess-construct-sheet.png` (shimmer off, as ka runs it).

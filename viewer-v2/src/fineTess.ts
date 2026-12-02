@@ -51,8 +51,10 @@ export interface TessParams {
   targetTriangles: number;
   /** Build front speed over the floor, metres per second (divided into delays with animSpeed). */
   buildSpeedM: number;
-  /** Extra delay for triangles behind the visitor, seconds. */
+  /** How far the build favours the view direction: the front starts this many seconds' travel ahead of the visitor, halved (s). */
   behindS: number;
+  /** Splats follow the triangle front this many seconds behind (and never before the detail has loaded). */
+  splatLagS: number;
   /** One triangle's unfold time, seconds. */
   unfoldS: number;
   /** Fade-out time once the splats arrive, seconds. */
@@ -70,6 +72,7 @@ export const TESS_DEFAULTS: TessParams = {
   targetTriangles: 250_000,
   buildSpeedM: 20,
   behindS: 0.6,
+  splatLagS: 0.9,
   unfoldS: 0.45,
   fadeS: 0.5,
   blueEdge: true,
@@ -99,6 +102,8 @@ interface LeafPoints {
 interface LeafBlock {
   offset: number;
   count: number;
+  /** Splat-front start this block's fade-out was last timed for. */
+  fadedFor: number;
   /** Region activation this block was last timed for; -1 = hidden. */
   timedFor: number;
   revealed: boolean;
@@ -194,6 +199,10 @@ export class TessLayer {
     this.mesh.visible = P.enabled;
     const pulse = this.pulse();
     if (!pulse) return;
+    // Couple the splat reveal to this build: same front, splats trailing by splatLagS.
+    pulse.coupled = P.enabled
+      ? { v: (P.buildSpeedM * P.animSpeed) / this.metresPerUnit, half: P.behindS / P.animSpeed / 2, lag: P.splatLagS / P.animSpeed }
+      : null;
     if (now - this.lastHarvest > 250) {
       this.lastHarvest = now;
       const added = this.harvest();
@@ -203,9 +212,9 @@ export class TessLayer {
         this.rebuild(pulse, false);
       } else if (added) this.rebuild(pulse, true);
     }
-    const cam = camera.getWorldPosition(new THREE.Vector3());
-    const dir = camera.getWorldDirection(new THREE.Vector3());
-    const active = (pulse as unknown as { active: Map<number, { activatedAt: number }> }).active;
+    void camera;
+    const active = (pulse as unknown as { active: Map<number, { activatedAt: number; q: THREE.Vector2; phase: string; t0: number }> }).active;
+    const half = P.behindS / P.animSpeed / 2;
     for (const [leaf, block] of this.blocks) {
       const st = active.get(pulse.regionOfLeaf(leaf));
       if (!st) {
@@ -219,32 +228,33 @@ export class TessLayer {
       if (block.timedFor !== st.activatedAt) {
         block.timedFor = st.activatedAt;
         block.revealed = false;
-        this.timeBlock(block, Math.max(this.nowS(st.activatedAt), this.nowS(now) - 0.05), cam, dir);
+        block.fadedFor = -1;
+        this.timeBlock(block, this.nowS(st.activatedAt) + half, st.q, 0);
       }
-      if (!block.revealed && pulse.revealed.has(leaf)) {
-        block.revealed = true;
-        const t = this.nowS(now);
-        const y = this.times.array as Float32Array;
-        for (let i = block.offset; i < block.offset + block.count; i++) y[i * 2 + 1] = t;
-        this.times.addUpdateRange(block.offset * 2, block.count * 2);
-        this.times.needsUpdate = true;
+      // Once the region's splat front starts, each triangle fades as the front reaches it.
+      if (st.phase !== "loading" && block.fadedFor !== st.t0 && !block.revealed) {
+        block.fadedFor = st.t0;
+        this.timeBlock(block, this.nowS(st.t0), st.q, 1);
       }
     }
   }
 
-  /** Start times: floor distance at buildSpeed, plus a penalty for being off to the side or behind. */
-  private timeBlock(block: LeafBlock, base: number, cam: THREE.Vector3, dir: THREE.Vector3): void {
-    const A = this.cornerA.array as Float32Array;
+  /**
+   * Times along the build front: a circle centred at q (ahead of the visitor) growing at buildSpeed,
+   * so each triangle's time is base + |centroid - q| / v. which 0 = start (and clear the fade),
+   * 1 = fade-out (the splat front arriving).
+   */
+  private timeBlock(block: LeafBlock, base: number, q: THREE.Vector2, which: 0 | 1): void {
+    const A = this.cornerA.array as Float32Array, B = this.cornerB.array as Float32Array, C = this.cornerC.array as Float32Array;
     const t = this.times.array as Float32Array;
     const speed = (this.params.buildSpeedM * this.params.animSpeed) / this.metresPerUnit;
-    const behind = this.params.behindS / this.params.animSpeed;
-    const fl = Math.hypot(dir.x, dir.z) || 1;
     for (let i = block.offset; i < block.offset + block.count; i++) {
-      const dx = A[i * 3] - cam.x, dz = A[i * 3 + 2] - cam.z;
-      const d = Math.hypot(dx, dz);
-      const cosA = d > 1e-6 ? (dx * dir.x + dz * dir.z) / (d * fl) : 1;
-      t[i * 2] = base + d / speed + ((1 - cosA) / 2) * behind + Math.random() * 0.08;
-      t[i * 2 + 1] = FAR;
+      const cx = (A[i * 3] + B[i * 3] + C[i * 3]) / 3, cz = (A[i * 3 + 2] + B[i * 3 + 2] + C[i * 3 + 2]) / 3;
+      const at = base + Math.hypot(cx - q.x, cz - q.y) / speed;
+      if (which === 0) {
+        t[i * 2] = at + Math.random() * 0.08;
+        t[i * 2 + 1] = FAR;
+      } else t[i * 2 + 1] = at;
     }
     this.times.addUpdateRange(block.offset * 2, block.count * 2);
     this.times.needsUpdate = true;
@@ -304,7 +314,7 @@ export class TessLayer {
       const offset = this.used;
       const count = this.buildLeaf(pts, span, keep, offset);
       this.used += count;
-      const block: LeafBlock = { offset, count, timedFor: -1, revealed: false };
+      const block: LeafBlock = { offset, count, timedFor: -1, fadedFor: -1, revealed: false };
       if (pulse.revealed.has(leaf)) {
         // Already showing splats: no build.
         block.revealed = true;

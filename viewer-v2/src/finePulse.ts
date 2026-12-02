@@ -51,6 +51,8 @@ interface Batch extends THREE.Object3D {
 
 interface RegionState {
   id: number;
+  /** Coupled build: the build front's centre, a little ahead of where the visitor stood and looked at activation. */
+  q: THREE.Vector2;
   /** performance.now() when the region became active (the tessellation build times from it). */
   activatedAt: number;
   durationMs: number;
@@ -91,6 +93,14 @@ export class RegionPulse {
     this.holder.name = "fine-pulse-sdfs";
     scene.add(this.holder);
   }
+
+  /**
+   * Coupled to the triangle build (fineTess.ts): the splat front is the same circle the triangles
+   * grow along, centred `v * half` ahead of the visitor's view at activation and growing at `v`;
+   * triangles reach a point at activation + half + |x - q| / v, splats `lag` seconds later (and not
+   * before the region's detail has loaded). v in world units per second, half and lag in seconds.
+   */
+  coupled: { v: number; half: number; lag: number } | null = null;
 
   /** Blue shimmer on the reveal edge (splats, floor and grid). */
   shimmer = true;
@@ -154,7 +164,9 @@ export class RegionPulse {
   }
 
   /** Every frame: track the visitor's region, start pulses when a region is fully loaded, advance them. */
-  update(p: THREE.Vector3, now: number, attached: (leaf: number) => boolean): void {
+  update(p: THREE.Vector3, dir: THREE.Vector3, now: number, attached: (leaf: number) => boolean): void {
+    const cp = this.coupled;
+    const fl = Math.hypot(dir.x, dir.z) || 1;
     const cur = this.regionAt(p);
     this.current = cur;
     // Look ahead: any region found within prefetchM of the visitor starts loading (and pulses when
@@ -163,7 +175,11 @@ export class RegionPulse {
     const near = this.regionsNear(p, this.prefetchM);
     const keep = this.regionsNear(p, this.prefetchM + this.exitM);
     for (const r of [cur, ...near])
-      if (r >= 0 && !this.active.has(r)) this.active.set(r, { id: r, activatedAt: now, durationMs: 0, phase: "loading", t0: 0, centre: new THREE.Vector2(), reach: 0 });
+      if (r >= 0 && !this.active.has(r)) {
+        const ahead = cp ? cp.v * cp.half : 0;
+        const q = new THREE.Vector2(p.x + (dir.x / fl) * ahead, p.z + (dir.z / fl) * ahead);
+        this.active.set(r, { id: r, q, activatedAt: now, durationMs: 0, phase: "loading", t0: 0, centre: new THREE.Vector2(), reach: 0 });
+      }
     for (const [id, st] of this.active) {
       if (id === cur || keep.has(id)) continue;
       this.active.delete(id);
@@ -173,21 +189,23 @@ export class RegionPulse {
     pulseFx.active.value = 0;
     for (const st of this.active.values()) {
       const leaves = this.regions[st.id];
-      if (st.phase === "loading" && now - st.activatedAt >= this.minBuildMs && leaves.every(attached)) {
+      const due = cp ? now - st.activatedAt >= (cp.half + cp.lag) * 1000 : now - st.activatedAt >= this.minBuildMs;
+      if (st.phase === "loading" && due && leaves.every(attached)) {
         st.phase = "pulsing";
         st.t0 = now;
-        st.centre.set(p.x, p.z);
+        if (cp) st.centre.copy(st.q);
+        else st.centre.set(p.x, p.z);
         // Reach: the farthest leaf centre plus 10 m, so the ring clears the region's walls.
         st.reach = 0;
         const c = new THREE.Vector3();
         for (const id of leaves) {
           this.leaves[id].box.getCenter(c);
-          st.reach = Math.max(st.reach, Math.hypot(c.x - p.x, c.z - p.z));
+          st.reach = Math.max(st.reach, Math.hypot(c.x - st.centre.x, c.z - st.centre.y));
         }
         st.reach += 10 / this.metresPerUnit;
-        st.durationMs = this.pulseMs;
+        st.durationMs = cp ? (st.reach / cp.v) * 1000 : this.pulseMs;
         st.ring = new SplatEditSdf({ type: SplatEditSdfType.CYLINDER, radius: 0, opacity: 0 });
-        st.ring.position.set(p.x, p.y, p.z);
+        st.ring.position.set(st.centre.x, p.y, st.centre.y);
         st.ring.scale.set(1, TALL, 1);
         this.holder.add(st.ring);
         // Shimmer: add blue inside the ring, take it away again inside a slightly smaller ring.
@@ -201,7 +219,8 @@ export class RegionPulse {
       }
       if (st.phase !== "pulsing") continue;
       const u = Math.min(1, (now - st.t0) / st.durationMs);
-      const r = st.reach * (0.25 * easeOut(u) + 0.75 * u);
+      // Coupled: grow at the triangles' speed (linear), so splats trail the triangle front by `lag`.
+      const r = cp ? st.reach * u : st.reach * (0.25 * easeOut(u) + 0.75 * u);
       st.ring!.radius = Math.max(1e-4, r);
       st.ring!.updateMatrixWorld(true);
       const w = SHIMMER_M / this.metresPerUnit;

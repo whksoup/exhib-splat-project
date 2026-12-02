@@ -179,6 +179,7 @@ export class FineStream {
   private readonly internals: SchedulerInternals;
   private readonly fileLevel = new Map<number, number>();
   private readonly camPos = new THREE.Vector3();
+  private readonly camDir = new THREE.Vector3();
   private readonly boxGroup = new THREE.Group();
   private lastTick = 0;
   private selectedFine = 0;
@@ -293,7 +294,11 @@ export class FineStream {
   /** Region mode: whether the pulse waits for the triangle build (minBuildMs). */
   setBuildEnabled(on: boolean): void {
     this.opts.build = on ? "tess" : "none";
-    if (this.pulse) this.pulse.minBuildMs = on ? this.opts.minBuildMs / this.opts.animSpeed : 0;
+    if (this.pulse) {
+      this.pulse.minBuildMs = on ? this.opts.minBuildMs / this.opts.animSpeed : 0;
+      // The triangle layer sets pulse.coupled each frame while it is enabled.
+      if (!on) this.pulse.coupled = null;
+    }
   }
 
   /** Region mode only, once the leaves are known. */
@@ -331,6 +336,7 @@ export class FineStream {
     if (!this.ready) return;
     camera.getWorldPosition(this.camPos);
     this.stream.group.worldToLocal(this.camPos);
+    camera.getWorldDirection(this.camDir);
     if (now - this.lastTick >= 50) {
       this.lastTick = now;
       this.select(now);
@@ -359,7 +365,7 @@ export class FineStream {
       const pulse = this.pulse;
       pulse.exitM = this.opts.exitM;
       pulse.prefetchM = this.opts.prefetchM;
-      pulse.update(this.camPos, now, (id) => this.internals.leaves.get(id)?.current?.range.level === 0);
+      pulse.update(this.camPos, this.camDir, now, (id) => this.internals.leaves.get(id)?.current?.range.level === 0);
       const l0: { batch: object; leafIds: number[] }[] = [];
       this.internals.chunks.forEach((chunk, file) => {
         if (chunk.batch && (this.fileLevel.get(file) ?? 0) === 0) l0.push({ batch: chunk.batch, leafIds: this.leaves.filter((l) => l.fine.file === file).map((l) => l.id) });
