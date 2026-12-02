@@ -77,7 +77,8 @@ function publishModel({ name, dir }, out) {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const abs = path.join(d, e.name);
       if (e.isDirectory()) walk(abs);
-      else if (e.name !== 'viewer.json' && !e.name.startsWith('.')) {
+      // lod-build.json (pipeline/sog-lod.mjs) stays home: it holds machine paths.
+      else if (e.name !== 'viewer.json' && e.name !== 'lod-build.json' && !e.name.startsWith('.')) {
         linkOrCopy(abs, path.join(target, path.relative(dir, abs)));
         files++;
         bytes += fs.statSync(abs).size;
@@ -85,19 +86,16 @@ function publishModel({ name, dir }, out) {
     }
   };
   walk(dir);
-  // Splat count from the index: every leaf's LoD ranges (one level for a single-SOG model).
-  let splats = 0;
-  const count = (n) => {
-    if (n.lods) for (const l of Object.values(n.lods)) splats += l.count;
-    for (const c of n.children ?? []) count(c);
-  };
-  count(JSON.parse(fs.readFileSync(meta, 'utf8')).tree);
+  // Splat count of the finest level: a multi-level SOG (pipeline/sog-lod.mjs) holds every
+  // splat once per level, but only one level per region is drawn at a time.
+  const { splats, levels } = finestCount(JSON.parse(fs.readFileSync(meta, 'utf8')));
   const local = fs.existsSync(path.join(dir, 'viewer.json')) ? JSON.parse(fs.readFileSync(path.join(dir, 'viewer.json'), 'utf8')) : {};
   const config = {
     renderer: 'gsl',
     overlay: false,
     models: [{ url: `models/${name}/lod-meta.json` }],
-    // Room for every splat: a single SOG level can't trade detail for budget.
+    // Room for the whole finest level on desktop. With one level a smaller budget drops
+    // chunks; with several, coarser levels fill in first and far away.
     budget: Math.max(splats, 1_000_000),
     // Phones and tablets: capped (exhibition embedding plan, decision 7); a model's own viewer.json may set it.
     mobileBudget: local.mobileBudget ?? Math.min(Math.max(splats, 1_000_000), 3_000_000),
@@ -107,10 +105,24 @@ function publishModel({ name, dir }, out) {
   };
   fs.writeFileSync(path.join(target, 'viewer.json'), JSON.stringify(config, null, 2) + '\n');
   return {
-    entry: { name, kind: 'model', href: `?config=models/${encodeURIComponent(name)}/viewer.json`, parts: 1, splats, bytes, builtAt: fs.statSync(meta).mtime.toISOString() },
+    entry: { name, kind: 'model', href: `?config=models/${encodeURIComponent(name)}/viewer.json`, parts: 1, splats, levels, bytes, builtAt: fs.statSync(meta).mtime.toISOString() },
     files: files + 1,
     bytes,
   };
+}
+
+/** Finest-level splat count and level count of a splat-transform lod-meta.json. */
+function finestCount(meta) {
+  if (Array.isArray(meta.counts) && meta.counts.length) return { splats: meta.counts[0], levels: meta.counts.length };
+  // Older indexes: sum level 0 (or the finest level present) over the tree's leaves.
+  const byLevel = new Map();
+  const walk = (n) => {
+    if (n.lods) for (const [lvl, l] of Object.entries(n.lods)) byLevel.set(Number(lvl), (byLevel.get(Number(lvl)) ?? 0) + l.count);
+    for (const c of n.children ?? []) walk(c);
+  };
+  walk(meta.tree ?? {});
+  const finest = Math.min(...byLevel.keys());
+  return { splats: byLevel.size ? byLevel.get(finest) : 0, levels: byLevel.size };
 }
 
 function linkOrCopy(src, dst) {
