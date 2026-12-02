@@ -24,7 +24,7 @@
  */
 import * as THREE from "three";
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial, WebGPURenderer } from "three/webgpu";
-import { cameraPosition, float, positionWorld, smoothstep } from "three/tsl";
+import { cameraPosition, float, positionWorld, smoothstep, texture, uniform } from "three/tsl";
 import {
   GaussianSplatRenderer,
   RadStreamScheduler,
@@ -419,19 +419,30 @@ export function webGpuInfo(renderer: WebGPURenderer): string {
   return info ? `WebGPU: ${[info.vendor, info.architecture, info.description].filter(Boolean).join(" ")}` : "WebGPU";
 }
 
+/** Where the capture is drawn, as a top-down texture over the scene's XZ bounds (1 = drawn). */
+export interface CoverageMask {
+  texture: THREE.Texture;
+  /** XZ of the texture's (0,0) corner, and its extent, in world units. */
+  min: THREE.Vector2;
+  size: THREE.Vector2;
+}
+
 /**
- * An architectural shell that reads at a distance but never hides the nearby capture: unlit
- * translucent faces plus crease edges, writing no depth. Splats write no depth either, so anything
- * translucent would sit on top of them; the shell therefore fades out towards the camera,
- * invisible inside `fade[0]` world units and full strength beyond `fade[1]` (the streamed fine
- * radius), and shows where the capture is not loaded. glTF PBR materials would render black here
- * (the splat scene has no lights), so the materials are replaced.
+ * An architectural shell that stands in for capture that isn't loaded: unlit translucent faces plus
+ * crease edges, drawn before the splats (renderOrder -1, no depth write) so loaded splats cover it.
+ * With a coverage mask it disappears wherever the capture is drawn (splats write no depth, so a
+ * shell drawn there would show through them). `fade` optionally hides it near the camera as well:
+ * invisible inside fade[0] world units, full strength beyond fade[1]. glTF PBR materials would
+ * render black here (the splat scene has no lights), so the materials are replaced.
  */
-export function ghostStyle(root: THREE.Object3D, fade: [number, number]): void {
-  const [near, far] = fade[1] > fade[0] ? fade : [0, 1e-6];
-  const strength = smoothstep(float(near), float(far), positionWorld.distance(cameraPosition));
+export function ghostStyle(root: THREE.Object3D, fade: [number, number] | null, mask: CoverageMask | null): void {
+  const near = fade && fade[1] > fade[0] ? smoothstep(float(fade[0]), float(fade[1]), positionWorld.distance(cameraPosition)) : float(1);
+  const unloaded = mask
+    ? float(1).sub(texture(mask.texture, positionWorld.xz.sub(uniform(mask.min)).div(uniform(mask.size))).r)
+    : float(1);
+  const strength = near.mul(unloaded);
   const face = new MeshBasicNodeMaterial({ color: 0xd8d4cb, transparent: true, depthWrite: false, side: THREE.DoubleSide });
-  face.opacityNode = strength.mul(0.1);
+  face.opacityNode = strength.mul(mask ? 0.35 : 0.1);
   const edge = new LineBasicNodeMaterial({ color: 0x6f6b62, transparent: true, depthWrite: false });
   edge.opacityNode = strength.mul(0.9);
   const meshes: THREE.Mesh[] = [];
@@ -440,9 +451,9 @@ export function ghostStyle(root: THREE.Object3D, fade: [number, number]): void {
   });
   for (const mesh of meshes) {
     mesh.material = face;
-    mesh.renderOrder = 1;
+    mesh.renderOrder = -1;
     const lines = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 30), edge);
-    lines.renderOrder = 1;
+    lines.renderOrder = -1;
     mesh.add(lines);
   }
 }

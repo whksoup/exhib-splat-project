@@ -37,3 +37,10 @@ ghost that fades in 40–60 m from the camera.
 - `shots/close-A/C/D-10s.jpg`: candidate close views of Mimus.
 
 `shots.mjs` drives a fresh Chrome profile over CDP (cache off) and logs the pilot's stats.
+
+## Update (ka, 2 Dec): radius 2 m in / 8 m out, shell only where nothing is loaded
+
+The shell now draws before the splats and is masked by a 256x256 top-down coverage texture of the
+leaves currently drawing (any level), so it never shows through loaded capture. The distance fade is
+off. From the Mimus spawn: 7 leaves, 4 L0 files, 32 MB, 2.0M splats, 0 L1/L2 requests
+(`shots/r2-*.jpg`).

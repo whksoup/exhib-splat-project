@@ -49,10 +49,6 @@
       "hide": [
         "Floor",
         "Floor_Centre"
-      ],
-      "fadeM": [
-        40,
-        60
       ]
     }
   ],
@@ -77,8 +73,8 @@
     }
   },
   "fine": {
-    "enterM": 30,
-    "exitM": 40,
+    "enterM": 2,
+    "exitM": 8,
     "frontier": 2,
     "far": "none",
     "boxes": false

@@ -22,6 +22,19 @@
  */
 import * as THREE from "three";
 import type { SogStreamScheduler } from "gaussian-splat-lite";
+import type { CoverageMask } from "./gsl";
+
+const MASK_RES = 256;
+
+/** An empty coverage mask (nothing drawn: the shell shows everywhere) until a FineStream fills it. */
+export function createCoverageMask(): CoverageMask {
+  const tex = new THREE.DataTexture(new Uint8Array(MASK_RES * MASK_RES * 4), MASK_RES, MASK_RES, THREE.RGBAFormat);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return { texture: tex, min: new THREE.Vector2(0, 0), size: new THREE.Vector2(1, 1) };
+}
 
 export interface FineStreamOptions {
   /** A leaf joins the fine set when its bounds come this close (metres). */
@@ -39,8 +52,8 @@ export interface FineStreamOptions {
 }
 
 const DEFAULTS: Required<FineStreamOptions> = {
-  enterM: 30,
-  exitM: 40,
+  enterM: 2,
+  exitM: 8,
   frontier: 2,
   far: "none",
   maxSplats: 8_000_000,
@@ -136,6 +149,7 @@ export class FineStream {
     private readonly metresPerUnit: number,
     opts: FineStreamOptions,
     scene: THREE.Scene,
+    private readonly mask: CoverageMask | null = null,
   ) {
     this.opts = { ...DEFAULTS, ...stripUndefined(opts) };
     if (this.opts.exitM <= this.opts.enterM) this.opts.exitM = this.opts.enterM + 5;
@@ -205,6 +219,12 @@ export class FineStream {
       return leaf;
     });
     this.setLodLists();
+    if (this.mask) {
+      const b = new THREE.Box3();
+      for (const l of this.leaves) b.union(l.box);
+      this.mask.min.set(b.min.x, b.min.z);
+      this.mask.size.set(b.max.x - b.min.x, b.max.z - b.min.z);
+    }
     this.ready = true;
   }
 
@@ -276,6 +296,28 @@ export class FineStream {
       this.internals.lastRequestedKey = "";
     }
     if (this.boxGroup.visible) this.colourBoxes(fine);
+    this.updateMask();
+  }
+
+  private maskKey = "";
+
+  /** Paint the XZ footprint of every leaf that currently draws splats (any level) into the coverage mask. */
+  private updateMask(): void {
+    const mask = this.mask;
+    if (!mask) return;
+    const drawn = this.leaves.filter((l) => this.drawsLevel(l, 0) || this.drawsCoarse(l));
+    const key = drawn.map((l) => l.id).join(",");
+    if (key === this.maskKey) return;
+    this.maskKey = key;
+    const data = (mask.texture.image as { data: Uint8Array }).data;
+    data.fill(0);
+    const px = (v: number, min: number, size: number) => Math.round(((v - min) / size) * MASK_RES);
+    for (const l of drawn) {
+      const x0 = Math.max(0, px(l.box.min.x, mask.min.x, mask.size.x)), x1 = Math.min(MASK_RES, px(l.box.max.x, mask.min.x, mask.size.x));
+      const z0 = Math.max(0, px(l.box.min.z, mask.min.y, mask.size.y)), z1 = Math.min(MASK_RES, px(l.box.max.z, mask.min.y, mask.size.y));
+      for (let z = z0; z < z1; z++) data.fill(255, (z * MASK_RES + x0) * 4, (z * MASK_RES + x1) * 4);
+    }
+    mask.texture.needsUpdate = true;
   }
 
   private fileReady(file: number): boolean {

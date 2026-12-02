@@ -84,12 +84,14 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
   if (config.fine && viewer.gsl) {
     const fineOpts = config.fine;
     const v = viewer;
-    const { FineStream, attachFineHud } = await import("./fineStream");
+    const { FineStream, attachFineHud, createCoverageMask } = await import("./fineStream");
+    const mask = createCoverageMask();
+    v.coverageMask = mask;
     v.onMeshCreated = (entry) => {
       const stream = entry.stream;
       if (!stream || !("lodMultiplier" in stream)) return;
       const metaUrl = new URL(entry.spec.url, location.href).href;
-      const fine = new FineStream(stream, metaUrl, config.navigation.metresPerUnit ?? 1, fineOpts, v.scene);
+      const fine = new FineStream(stream, metaUrl, config.navigation.metresPerUnit ?? 1, fineOpts, v.scene, mask);
       v.onFrame.push(({ now }) => fine.update(v.camera, now));
       if (new URLSearchParams(location.search).get("fineHud") !== "0") attachFineHud(fine, ui);
       (window as unknown as { fineStream: unknown }).fineStream = fine;

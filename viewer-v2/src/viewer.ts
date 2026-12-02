@@ -114,6 +114,8 @@ export class Viewer {
   modelsVersion = 0;
   /** Called for each mesh right after it is created, before it renders (e.g. to apply a scene transform). */
   onMeshCreated: ((entry: LoadedModel) => void) | null = null;
+  /** Set before loadSceneMeshes: ghost-style meshes hide where this mask says the capture is drawn. */
+  coverageMask: import("./gsl").CoverageMask | null = null;
 
   private lastFrameTime: number | null = null;
   private lastCameraMatrix = new THREE.Matrix4();
@@ -374,7 +376,7 @@ export class Viewer {
           root.matrix.fromArray(spec.matrix);
         }
         if (spec.hide?.length) for (const name of spec.hide) root.getObjectByName(name)?.removeFromParent();
-        if (spec.style === "ghost" && ghost) ghost(root, (spec.fadeM ?? [0, 0]).map((m) => m / mpu) as [number, number]);
+        if (spec.style === "ghost" && ghost) ghost(root, spec.fadeM ? [spec.fadeM[0] / mpu, spec.fadeM[1] / mpu] : null, this.coverageMask);
         group.add(root);
       } else this.errors.push(`Mesh "${this.config.meshes[i].url}" failed to load: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`);
     });
