@@ -192,3 +192,23 @@ as artificial. Presets (`?finePreset=`, or the P panel's switch buttons, which r
 
 Specs walk (1 run each): density 256 MB vs triangles 199 MB (+57 MB: the L1 files), GPU 2.62 / 3.41
 ms (p50 / p95) vs 2.82 / 3.54, GPU memory 812 vs 668 MB, CPU 1.69 vs 1.39 GB. `frames/density-sheet.png`.
+
+## Evaluation (ka, 2 Dec): sparse to dense radially around the visitor, with a fading trail
+
+Idea: full detail inside a circle around the visitor, the mid level as points in a wider ring, dots
+beyond; where the visitor has been, a trail of circles (one per path sample) shrinks away after a
+delay, so detail de-densifies behind them. Fronts = cylinder SDF edits, now moving every frame.
+
+Measured (`trailcost.mjs`, density preset at spawn, 5.27M splats drawn, an N-cylinder edit on every
+full-detail and dots batch, all cylinders moved every frame; this PC = RTX 5080, so far above the
+mid-range target):
+
+| cylinders (trail samples) | 0 | 1 | 6 | 12 | 24 | 48 |
+|-|-|-|-|-|-|-|
+| GPU ms p50 | 2.82 | 2.82 | 2.88 | 2.95 | 3.15 | 3.60 |
+
+About +0.016 ms per cylinder per 5M splats. A 10 s trail sampled every 2 m is ~12 cylinders per
+layer (about +0.15 ms here). Rough scaling by GPU throughput (estimates, not measured): RTX 3060-class
+~4x slower (baseline ~11 ms, trail +0.6 ms), GTX 1650 / Iris Xe-class 15-25x slower (the baseline
+alone, 40-70 ms, already misses 60 fps before any trail). So the trail itself is cheap; the splat
+count is what decides lower-end performance.

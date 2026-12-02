@@ -162,6 +162,8 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
           attachDebugPanel(ui, fineControls(fine, ctl)),
         );
       (window as unknown as { fineStream: unknown }).fineStream = fine;
+      // Benchmarks build SplatEdits in the page (reports/benchmarks/2026-12-02-fine-stream/trailcost.mjs).
+      void import("gaussian-splat-lite").then((g) => ((window as unknown as { __gslEdits: unknown }).__gslEdits = g));
     };
   }
   // The collision GLB loads beside the models; wait for it, since loading it respawns the player.
@@ -175,11 +177,11 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
   }
   const v = viewer;
   // Measurement hook for the fine-streaming benchmark (reports/benchmarks/2026-12-02-fine-stream/specs.mjs).
-  (window as unknown as { walkStats: () => unknown }).walkStats = () => {
+  (window as unknown as { walkStats: (windowMs?: number) => unknown }).walkStats = (windowMs = 600_000) => {
     const streams = (v.gsl?.streams ?? []).map((s) => s.stats);
     const total = (k: "downloadedBytes" | "visibleSplats" | "residentGpuBytes" | "residentCpuBytes" | "peakWasmMemoryBytes") =>
       streams.reduce((a, s) => a + (s[k] ?? 0), 0);
-    const gpu = "summary" in v.gpu ? v.gpu.summary(600_000) : null;
+    const gpu = "summary" in v.gpu ? v.gpu.summary(windowMs) : null;
     return {
       downloadedBytes: total("downloadedBytes"),
       visibleSplats: total("visibleSplats"),
