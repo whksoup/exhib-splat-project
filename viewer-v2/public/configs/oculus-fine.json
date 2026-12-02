@@ -23,33 +23,8 @@
   },
   "meshes": [
     {
-      "url": "/exhib/splat/models/InsideCameras-LOD3-SH1/floor.glb"
-    },
-    {
-      "url": "/exhib/assets/oculus-clean/building.glb",
-      "matrix": [
-        0.0398367,
-        0,
-        -0.1296093,
-        0,
-        0,
-        0.1355932,
-        0,
-        0,
-        0.1296093,
-        0,
-        0.0398367,
-        0,
-        -1.600436,
-        3.1531406,
-        5.0168388,
-        1
-      ],
-      "style": "ghost",
-      "hide": [
-        "Floor",
-        "Floor_Centre"
-      ]
+      "url": "/exhib/splat/models/InsideCameras-LOD3-SH1/floor.glb",
+      "style": "reveal"
     }
   ],
   "navigation": {

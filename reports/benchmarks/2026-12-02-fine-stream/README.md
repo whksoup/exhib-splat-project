@@ -44,3 +44,11 @@ The shell now draws before the splats and is masked by a 256x256 top-down covera
 leaves currently drawing (any level), so it never shows through loaded capture. The distance fade is
 off. From the Mimus spawn: 7 leaves, 4 L0 files, 32 MB, 2.0M splats, 0 L1/L2 requests
 (`shots/r2-*.jpg`).
+
+## Update (ka, 2 Dec): floor-plane distance, no shell, floor loads with the leaves
+
+Leaf distance is now measured in XZ only (eye height is fixed). The Oculus Clean shell is removed from
+the config. floor.glb uses the "reveal" style: drawn only under leaves that currently draw splats,
+from the same coverage mask. Spawn: 8 leaves, 5 L0 files, 40 MB, 2.2M splats, 0 L1/L2
+(`shots/r3-*.jpg`). No load-in animation of our own: the only transition is GSL's stock 200 ms
+opacity fade per leaf (fadeDurationMs default; `?gslFade=0` makes it instant).

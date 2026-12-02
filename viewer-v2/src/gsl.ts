@@ -457,3 +457,20 @@ export function ghostStyle(root: THREE.Object3D, fade: [number, number] | null, 
     mesh.add(lines);
   }
 }
+
+/**
+ * Show a mesh only where the capture is loaded (coverage mask texel above one half), e.g. the baked
+ * floor loading in with the leaves above it. It stays opaque and writes depth where shown.
+ */
+export function revealStyle(root: THREE.Object3D, mask: CoverageMask): void {
+  const coverage = texture(mask.texture, positionWorld.xz.sub(uniform(mask.min)).div(uniform(mask.size))).r;
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const old = mesh.material as THREE.MeshBasicMaterial;
+    const mat = new MeshBasicNodeMaterial({ map: old.map ?? null, color: old.color ?? new THREE.Color(0xffffff), side: old.side });
+    mat.opacityNode = coverage;
+    mat.alphaTest = 0.5;
+    mesh.material = mat;
+  });
+}

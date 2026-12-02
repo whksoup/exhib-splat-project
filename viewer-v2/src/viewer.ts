@@ -365,7 +365,7 @@ export class Viewer {
     group.name = "scene-meshes";
     this.scene.add(group);
     const results = await Promise.allSettled(this.config.meshes.map((m) => loader.loadAsync(m.url)));
-    const ghost = this.gsl && this.config.meshes.some((m) => m.style === "ghost") ? (await import("./gsl")).ghostStyle : null;
+    const gslMod = this.gsl && this.config.meshes.some((m) => m.style) ? await import("./gsl") : null;
     const mpu = this.config.navigation.metresPerUnit ?? 1;
     results.forEach((r, i) => {
       if (r.status === "fulfilled") {
@@ -376,7 +376,8 @@ export class Viewer {
           root.matrix.fromArray(spec.matrix);
         }
         if (spec.hide?.length) for (const name of spec.hide) root.getObjectByName(name)?.removeFromParent();
-        if (spec.style === "ghost" && ghost) ghost(root, spec.fadeM ? [spec.fadeM[0] / mpu, spec.fadeM[1] / mpu] : null, this.coverageMask);
+        if (spec.style === "reveal" && gslMod && this.coverageMask) gslMod.revealStyle(root, this.coverageMask);
+        if (spec.style === "ghost" && gslMod) gslMod.ghostStyle(root, spec.fadeM ? [spec.fadeM[0] / mpu, spec.fadeM[1] / mpu] : null, this.coverageMask);
         group.add(root);
       } else this.errors.push(`Mesh "${this.config.meshes[i].url}" failed to load: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`);
     });

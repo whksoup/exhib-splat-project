@@ -66,8 +66,8 @@ export interface SceneMeshSpec {
   url: string;
   /** Optional column-major 4x4 placing the GLB in the scene (e.g. an exhibition-frame model mapped into the splat frame). */
   matrix?: number[];
-  /** "ghost": unlit translucent faces plus edge lines that never hide splats (an architectural shell). */
-  style?: "ghost";
+  /** "ghost": unlit translucent faces plus edge lines that never hide splats (an architectural shell). "reveal": drawn only where the capture is loaded (coverage mask). */
+  style?: "ghost" | "reveal";
   /** Ghost only: [start, end] metres from the camera over which the shell fades in (hidden nearer than start). */
   fadeM?: [number, number];
   /** Object names in the GLB to leave out (e.g. a floor already covered by another mesh). */
@@ -260,7 +260,7 @@ export async function loadConfig(search = window.location.search, base?: ViewerC
   const meshes = bool(q.get("meshes")) === false ? [] : (file.meshes ?? []).map((m) => (typeof m === "string" ? { url: m } : {
           url: m.url,
           ...(m.matrix?.length === 16 && { matrix: m.matrix }),
-          ...(m.style === "ghost" && { style: m.style }),
+          ...((m.style === "ghost" || m.style === "reveal") && { style: m.style }),
           ...(m.fadeM?.length === 2 && { fadeM: m.fadeM }),
           ...(Array.isArray(m.hide) && { hide: m.hide }),
         }));

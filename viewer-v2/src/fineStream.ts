@@ -261,7 +261,10 @@ export class FineStream {
     this.stream.group.worldToLocal(this.camPos);
     const { enterM, exitM, frontier, far, maxSplats } = this.opts;
     for (const leaf of this.leaves) {
-      leaf.distM = leaf.box.distanceToPoint(this.camPos) * this.metresPerUnit;
+      // Floor-plane distance: the visitor's eye height is fixed, so height doesn't decide what loads.
+      const dx = Math.max(leaf.box.min.x - this.camPos.x, 0, this.camPos.x - leaf.box.max.x);
+      const dz = Math.max(leaf.box.min.z - this.camPos.z, 0, this.camPos.z - leaf.box.max.z);
+      leaf.distM = Math.hypot(dx, dz) * this.metresPerUnit;
       leaf.inside = leaf.distM <= (leaf.inside ? exitM : enterM);
     }
     const near = this.leaves.filter((l) => l.inside).sort((a, b) => a.distM - b.distM);
