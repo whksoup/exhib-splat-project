@@ -80,6 +80,21 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
     return;
   }
   const nav = attachNavigation(viewer, ui);
+  // Fine-chunk streaming pilot: take over LoD selection of the SOG stream before it first selects.
+  if (config.fine && viewer.gsl) {
+    const fineOpts = config.fine;
+    const v = viewer;
+    const { FineStream, attachFineHud } = await import("./fineStream");
+    v.onMeshCreated = (entry) => {
+      const stream = entry.stream;
+      if (!stream || !("lodMultiplier" in stream)) return;
+      const metaUrl = new URL(entry.spec.url, location.href).href;
+      const fine = new FineStream(stream, metaUrl, config.navigation.metresPerUnit ?? 1, fineOpts, v.scene);
+      v.onFrame.push(({ now }) => fine.update(v.camera, now));
+      if (new URLSearchParams(location.search).get("fineHud") !== "0") attachFineHud(fine, ui);
+      (window as unknown as { fineStream: unknown }).fineStream = fine;
+    };
+  }
   // The collision GLB loads beside the models; wait for it, since loading it respawns the player.
   // The baked floor (viewer.json `meshes`) loads alongside; a failure only adds to viewer.errors.
   await Promise.all([viewer.loadModels(false), viewer.loadSceneMeshes(), nav.ready]);

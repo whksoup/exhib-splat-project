@@ -7,6 +7,7 @@
  * Phase 4 (WebXR) with an `xr` block. Unknown keys are ignored here.
  */
 import type { DeviceProfileId } from "./device";
+import type { FineStreamOptions } from "./fineStream";
 import {
   navStartsFirstPerson,
   resolveNavigationConfig,
@@ -63,6 +64,14 @@ export interface GslOptions {
 /** A static mesh shown with the splats (viewer.json `meshes`), e.g. a baked floor: a GLB in world coordinates. */
 export interface SceneMeshSpec {
   url: string;
+  /** Optional column-major 4x4 placing the GLB in the scene (e.g. an exhibition-frame model mapped into the splat frame). */
+  matrix?: number[];
+  /** "ghost": unlit translucent faces plus edge lines that never hide splats (an architectural shell). */
+  style?: "ghost";
+  /** Ghost only: [start, end] metres from the camera over which the shell fades in (hidden nearer than start). */
+  fadeM?: [number, number];
+  /** Object names in the GLB to leave out (e.g. a floor already covered by another mesh). */
+  hide?: string[];
 }
 
 export interface ViewerConfig {
@@ -107,6 +116,8 @@ export interface ViewerConfig {
   benchSeconds?: number;
   /** Where the JSON config came from, if any (echoed into results). */
   configUrl?: string;
+  /** Fine-chunk streaming pilot for SOG LoD models (src/fineStream.ts); off unless set. ?fine=0 turns it off. */
+  fine?: FineStreamOptions;
 }
 
 /** Shape of the optional JSON file. Everything optional; URL params override. */
@@ -246,7 +257,32 @@ export async function loadConfig(search = window.location.search, base?: ViewerC
   };
 
   // ?meshes=0 hides them (before/after comparisons).
-  const meshes = bool(q.get("meshes")) === false ? [] : (file.meshes ?? []).map((m) => (typeof m === "string" ? { url: m } : { url: m.url }));
+  const meshes = bool(q.get("meshes")) === false ? [] : (file.meshes ?? []).map((m) => (typeof m === "string" ? { url: m } : {
+          url: m.url,
+          ...(m.matrix?.length === 16 && { matrix: m.matrix }),
+          ...(m.style === "ghost" && { style: m.style }),
+          ...(m.fadeM?.length === 2 && { fadeM: m.fadeM }),
+          ...(Array.isArray(m.hide) && { hide: m.hide }),
+        }));
+
+  // ?fine=1 turns the pilot on with defaults, ?fine=0 off; ?fineEnter= / ?fineExit= (metres), ?fineFrontier=, ?fineFar=none|sparse, ?fineBoxes=1.
+  const fineParam = bool(q.get("fine"));
+  const fineFar = q.get("fineFar");
+  const fineEnter = num(q.get("fineEnter"));
+  const fineExit = num(q.get("fineExit"));
+  const fineFrontier = num(q.get("fineFrontier"));
+  const fineBoxes = bool(q.get("fineBoxes"));
+  const fine: FineStreamOptions | undefined =
+    fineParam === false || (fineParam === undefined && !file.fine)
+      ? undefined
+      : {
+          ...file.fine,
+          ...(fineEnter !== undefined && { enterM: fineEnter }),
+          ...(fineExit !== undefined && { exitM: fineExit }),
+          ...(fineFrontier !== undefined && { frontier: Math.max(1, Math.round(fineFrontier)) }),
+          ...((fineFar === "none" || fineFar === "sparse") && { far: fineFar }),
+          ...(fineBoxes !== undefined && { boxes: fineBoxes }),
+        };
 
   return {
     models,
@@ -270,6 +306,7 @@ export async function loadConfig(search = window.location.search, base?: ViewerC
     settleWindowMs: num(q.get("settleMs")) ?? file.settleWindowMs ?? 1500,
     benchSeconds: num(q.get("bench")) ?? file.benchSeconds,
     configUrl,
+    ...(fine && { fine }),
   };
 }
 

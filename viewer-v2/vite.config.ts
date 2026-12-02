@@ -32,6 +32,9 @@ export default defineConfig({
         { prefix: "/models/", dir: path.join(repoRoot, "assets", "rad_output") },
         { prefix: "/source/", dir: path.join(repoRoot, "assets", "source_ply") },
         { prefix: "/nav/", dir: path.join(repoRoot, "assets", "nav") },
+        // The exhibition site's published files (models, collision, oculus-clean shell), for the fine-streaming pilot:
+        // EXHIB_DIST, else a sibling in-the-ether-prototype checkout.
+        { prefix: "/exhib/", dir: process.env.EXHIB_DIST ?? path.join(repoRoot, "..", "in-the-ether-prototype", "dist") },
       ],
       reportsDir: path.join(repoRoot, "reports", "raw"),
     }),

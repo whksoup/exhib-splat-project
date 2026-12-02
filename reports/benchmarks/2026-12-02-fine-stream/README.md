@@ -1,0 +1,39 @@
+# Fine-chunk streaming pilot, Oculus (2 Dec 2026)
+
+First pass of the radial loader (viewer-v2 `src/fineStream.ts`, config `public/configs/oculus-fine.json`).
+Model: the deployed InsideCameras-LOD3-SH1 (17.2M / 4M / 1M, SH1), served from the exhibition site's
+`dist/splat/models` through the dev server's `/exhib/` mount. Viewer base: 50161c7 (integration branch,
+before the crouch edits).
+
+## Run it
+
+    cd viewer-v2
+    npx vite --port 5190
+    # http://localhost:5190/?config=configs/oculus-fine.json&embedded=1&space=b2
+
+URL knobs: `fineEnter=` / `fineExit=` (metres), `fineFrontier=` (new chunk files in flight),
+`fineFar=none|sparse`, `fineBoxes=1`, `fineHud=0`, `fine=0` (stock GSL selection). Keys: `[` `]`
+radius, `\` far none/sparse, `B` leaf boxes.
+
+## How it works
+
+GSL 1.4.0 asks its worker which leaves to draw at which level (`loader.selectLod`). The pilot answers
+that call itself: leaves whose bounds are within `enterM` of the visitor get L0, nearest first, with at
+most `frontier` new chunk files outstanding, so detail spreads outwards from the visitor. Leaves leave
+the set past `exitM` and GSL fades them out and frees them after its cooldown. GSL is told each leaf
+only has L0 (or L2 + L0 in sparse mode), so its cold-start rule ("load the coarsest level first") loads
+L0 directly. Nothing in node_modules is changed.
+
+Far room: the baked floor (floor.glb) plus the exhibition's Oculus Clean model
+(`dist/assets/oculus-clean/building.glb`), mapped into the splat frame with the inverse of the site's
+b2 `toExhibition` and lowered 0.32 units (2.4 m) so its floor meets the splat floor. Drawn as an unlit
+ghost that fades in 40–60 m from the camera.
+
+## First results (localhost, no throttling, desktop Chrome, 1600x900)
+
+- Spawn 14 m from Mimus: 0 L1/L2 requests with `far=none`. 15–16 L0 files, ~116–123 MB, 28–29 leaves,
+  7.7–8.0M splats once settled (the 8M `maxSplats` cap stops it). Chunk-ready median 170–230 ms locally.
+- `shots/radial-*.jpg`: floor.glb + shell at 1 s, L0 patches arriving outwards.
+- `shots/close-A/C/D-10s.jpg`: candidate close views of Mimus.
+
+`shots.mjs` drives a fresh Chrome profile over CDP (cache off) and logs the pilot's stats.

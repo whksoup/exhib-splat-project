@@ -1,0 +1,394 @@
+/**
+ * Fine-chunk streaming pilot (viewer.json `fine` block, Oculus first).
+ *
+ * Replaces GSL's distance-band LoD selection for one SOG stream with a radial
+ * policy around the visitor: leaves whose bounds come within `enterM` metres
+ * get their finest level (L0), nearest first, and nothing else is requested.
+ * The loaded area grows outwards as chunks arrive, because only `frontier` new
+ * chunk files may be outstanding at a time. A leaf stays loaded until it is
+ * `exitM` metres away (hysteresis), then GSL fades it out and frees it after
+ * its cooldown, so a glance back within the cooldown reuses it.
+ *
+ * Optional `far: "sparse"` gives every leaf outside the fine set its coarsest
+ * level (L2), as a sparse long view; `far: "none"` leaves the far room to the
+ * scene meshes (floor and architectural shell).
+ *
+ * Hook point: GSL 1.4.0's SogStreamScheduler asks its worker for a selection
+ * (loader.selectLod -> [leaf id, LoD ordinal] pairs in priority order) and
+ * resolves, requests and draws whatever that returns. We answer that call
+ * ourselves, so request order, cancellation of stale loads (chunks no longer
+ * wanted are aborted), dedup of shared files and per-leaf drawing all stay in
+ * GSL's own code. Nothing in node_modules is changed.
+ */
+import * as THREE from "three";
+import type { SogStreamScheduler } from "gaussian-splat-lite";
+
+export interface FineStreamOptions {
+  /** A leaf joins the fine set when its bounds come this close (metres). */
+  enterM?: number;
+  /** ...and leaves it beyond this distance (metres, > enterM). */
+  exitM?: number;
+  /** New chunk files allowed in flight or queued at once; small = visibly radial growth. */
+  frontier?: number;
+  /** What leaves outside the fine set draw: nothing, or their coarsest level. */
+  far?: "none" | "sparse";
+  /** Stop adding fine leaves past this many splats. */
+  maxSplats?: number;
+  /** Show the leaf boxes coloured by state. */
+  boxes?: boolean;
+}
+
+const DEFAULTS: Required<FineStreamOptions> = {
+  enterM: 30,
+  exitM: 40,
+  frontier: 2,
+  far: "none",
+  maxSplats: 8_000_000,
+  boxes: false,
+};
+
+/** GSL's SogLodRange; GSL compares these by identity, so each leaf keeps one object per level. */
+interface Range {
+  leaf: number;
+  level: number;
+  file: number;
+  offset: number;
+  count: number;
+}
+
+interface LeafInfo {
+  id: number;
+  box: THREE.Box3;
+  fine: Range;
+  /** The coarsest non-empty level, when it differs from L0. */
+  coarse?: Range;
+  fineFile: number;
+  fineCount: number;
+  /** Hysteresis state: inside the fine radius. */
+  inside: boolean;
+  distM: number;
+  helper?: THREE.Box3Helper;
+}
+
+/** The parts of GSL 1.4.0's scheduler this pilot reaches into (private there, stable within the pinned release). */
+interface SchedulerInternals {
+  loader: {
+    selectLod(request: unknown): Promise<Uint32Array>;
+    load(url: string, count: number, signal: AbortSignal): Promise<unknown>;
+  };
+  lastRequestedKey: string;
+  /** Leaf id -> its LoD list (coarse to fine), cached by GSL from the packed index. */
+  lodLeaves: Map<number, { id: number; lods: Range[] }>;
+  manifest?: { leafOffsets: Uint32Array; lods: Float64Array; urls: string[] };
+  chunks: { data?: { alive: boolean }; controller?: AbortController }[];
+  leaves: Map<number, { current?: { range: { level: number; file: number }; opacity: number } }>;
+}
+
+export interface ChunkRequest {
+  url: string;
+  file: number;
+  level: number;
+  startMs: number;
+  endMs?: number;
+  outcome?: "ok" | "aborted" | "failed";
+}
+
+export interface FineStreamStats {
+  enterM: number;
+  exitM: number;
+  far: string;
+  insideLeaves: number;
+  selectedFine: number;
+  drawingFine: number;
+  drawingCoarse: number;
+  filesResident: number;
+  filesLoading: number;
+  requests: number;
+  aborted: number;
+  coarseRequests: number;
+  downloadedMB: number;
+  visibleSplats: number;
+  medianChunkMs: number | null;
+}
+
+const LEVEL_SHOWN = new THREE.Color(0x3ccf6e);
+const LEVEL_LOADING = new THREE.Color(0xf2b233);
+const LEVEL_SPARSE = new THREE.Color(0x5b8cff);
+const LEVEL_OFF = new THREE.Color(0x555555);
+
+export class FineStream {
+  readonly opts: Required<FineStreamOptions>;
+  readonly requests: ChunkRequest[] = [];
+  private leaves: LeafInfo[] = [];
+  private selection = new Uint32Array(0);
+  private selectionKey = "";
+  private ready = false;
+  private readonly internals: SchedulerInternals;
+  private readonly fileLevel = new Map<number, number>();
+  private readonly camPos = new THREE.Vector3();
+  private readonly boxGroup = new THREE.Group();
+  private lastTick = 0;
+  private selectedFine = 0;
+
+  constructor(
+    readonly stream: SogStreamScheduler,
+    private readonly metaUrl: string,
+    private readonly metresPerUnit: number,
+    opts: FineStreamOptions,
+    scene: THREE.Scene,
+  ) {
+    this.opts = { ...DEFAULTS, ...stripUndefined(opts) };
+    if (this.opts.exitM <= this.opts.enterM) this.opts.exitM = this.opts.enterM + 5;
+    this.internals = stream as unknown as SchedulerInternals;
+    this.boxGroup.name = "fine-stream-leaves";
+    this.boxGroup.visible = this.opts.boxes;
+    scene.add(this.boxGroup);
+
+    // Until the leaf bounds are in, select nothing (the far room stays on the scene meshes).
+    const loader = this.internals.loader;
+    loader.selectLod = async () => this.selection;
+    const load = loader.load.bind(loader);
+    loader.load = async (url, count, signal) => {
+      const file = this.internals.manifest?.urls.indexOf(url) ?? -1;
+      const req: ChunkRequest = { url, file, level: this.fileLevel.get(file) ?? -1, startMs: performance.now() };
+      this.requests.push(req);
+      try {
+        const out = await load(url, count, signal);
+        req.outcome = signal.aborted ? "aborted" : "ok";
+        return out;
+      } catch (err) {
+        req.outcome = signal.aborted ? "aborted" : "failed";
+        throw err;
+      } finally {
+        req.endMs = performance.now();
+      }
+    };
+    void this.init();
+  }
+
+  private async init(): Promise<void> {
+    const [meta] = await Promise.all([fetch(this.metaUrl).then((r) => r.json()), this.stream.initialized]);
+    const manifest = this.internals.manifest;
+    if (!manifest) throw new Error("fine stream: GSL manifest missing");
+    // Leaf ids follow a preorder walk of the tree (GSL parseSogLodManifest); check against the packed index.
+    const nodes: { bound: { min: number[]; max: number[] }; lods: Record<string, { file: number; count: number }> }[] = [];
+    const walk = (n: { lods?: unknown; children?: unknown[]; bound: unknown }) => {
+      if (n.lods) nodes.push(n as (typeof nodes)[number]);
+      for (const c of (n.children ?? []) as (typeof n)[]) walk(c);
+    };
+    walk(meta.tree);
+    const leafCount = manifest.leafOffsets.length - 1;
+    if (nodes.length !== leafCount) throw new Error(`fine stream: ${nodes.length} leaves in JSON, ${leafCount} in GSL`);
+    this.leaves = nodes.map((n, id) => {
+      const ranges: Range[] = [];
+      for (let i = manifest.leafOffsets[id]; i < manifest.leafOffsets[id + 1]; i++) {
+        const o = i * 4;
+        ranges.push({ leaf: id, level: manifest.lods[o], file: manifest.lods[o + 1], offset: manifest.lods[o + 2], count: manifest.lods[o + 3] });
+        this.fileLevel.set(manifest.lods[o + 1], manifest.lods[o]);
+      }
+      const fine = ranges.find((r) => r.level === 0);
+      const coarse = ranges.find((r) => r.file >= 0 && r.count > 0);
+      if (!fine || fine.count !== n.lods["0"]?.count) throw new Error(`fine stream: leaf ${id} does not match the packed index`);
+      const box = new THREE.Box3(new THREE.Vector3(...n.bound.min), new THREE.Vector3(...n.bound.max));
+      const leaf: LeafInfo = {
+        id,
+        box,
+        fine,
+        ...(coarse && coarse !== fine && { coarse }),
+        fineFile: fine.file,
+        fineCount: fine.count,
+        inside: false,
+        distM: Infinity,
+      };
+      leaf.helper = new THREE.Box3Helper(box, LEVEL_OFF.clone());
+      this.boxGroup.add(leaf.helper);
+      return leaf;
+    });
+    this.setLodLists();
+    this.ready = true;
+  }
+
+  /**
+   * What GSL believes each leaf's levels are. With only [L0], its cold-start
+   * resolver (which first loads a leaf's coarsest level) loads L0 directly and
+   * L1/L2 are never requested. Sparse mode adds the coarsest level: far leaves
+   * draw it, and near leaves refine from it straight to L0 (L1 is skipped).
+   */
+  private setLodLists(): void {
+    for (const leaf of this.leaves) {
+      const lods = this.opts.far === "sparse" && leaf.coarse ? [leaf.coarse, leaf.fine] : [leaf.fine];
+      this.internals.lodLeaves.set(leaf.id, { id: leaf.id, lods });
+    }
+  }
+
+  private fineOrdinal(leaf: LeafInfo): number {
+    return this.opts.far === "sparse" && leaf.coarse ? 1 : 0;
+  }
+
+  /** Switch the far field between nothing and the coarsest level. */
+  setFar(far: "none" | "sparse"): void {
+    this.opts.far = far;
+    if (this.ready) this.setLodLists();
+    this.selectionKey = "";
+    this.invalidate();
+  }
+
+  /** Call every frame before the GSL update, with the walking camera. */
+  update(camera: THREE.Camera, now: number): void {
+    if (!this.ready || now - this.lastTick < 50) return;
+    this.lastTick = now;
+    camera.getWorldPosition(this.camPos);
+    this.stream.group.worldToLocal(this.camPos);
+    const { enterM, exitM, frontier, far, maxSplats } = this.opts;
+    for (const leaf of this.leaves) {
+      leaf.distM = leaf.box.distanceToPoint(this.camPos) * this.metresPerUnit;
+      leaf.inside = leaf.distM <= (leaf.inside ? exitM : enterM);
+    }
+    const near = this.leaves.filter((l) => l.inside).sort((a, b) => a.distM - b.distM);
+    const sel: number[] = [];
+    const fine = new Set<number>();
+    const pendingFiles = new Set<number>();
+    let splats = 0;
+    for (const leaf of near) {
+      if (splats + leaf.fineCount > maxSplats) continue;
+      if (!this.fileReady(leaf.fineFile) && !this.drawsLevel(leaf, 0)) {
+        // A new file: only `frontier` of them may be outstanding, so detail grows outwards.
+        if (!pendingFiles.has(leaf.fineFile)) {
+          if (pendingFiles.size >= frontier) continue;
+          pendingFiles.add(leaf.fineFile);
+        }
+      }
+      sel.push(leaf.id, this.fineOrdinal(leaf));
+      fine.add(leaf.id);
+      splats += leaf.fineCount;
+    }
+    if (far === "sparse") {
+      for (const leaf of [...this.leaves].sort((a, b) => a.distM - b.distM)) {
+        if (!fine.has(leaf.id) && leaf.coarse) sel.push(leaf.id, 0);
+      }
+    }
+    this.selectedFine = fine.size;
+    const key = sel.join(",");
+    if (key !== this.selectionKey) {
+      this.selectionKey = key;
+      this.selection = Uint32Array.from(sel);
+      // Make GSL ask again even though the camera may not have moved.
+      this.internals.lastRequestedKey = "";
+    }
+    if (this.boxGroup.visible) this.colourBoxes(fine);
+  }
+
+  private fileReady(file: number): boolean {
+    return this.internals.chunks[file]?.data?.alive === true;
+  }
+
+  private drawsLevel(leaf: LeafInfo, level: number): boolean {
+    const cur = this.internals.leaves.get(leaf.id)?.current;
+    return !!cur && cur.range.level === level && cur.opacity > 0;
+  }
+
+  private drawsCoarse(leaf: LeafInfo): boolean {
+    const cur = this.internals.leaves.get(leaf.id)?.current;
+    return !!cur && cur.range.level > 0 && cur.opacity > 0;
+  }
+
+  private colourBoxes(fine: Set<number>): void {
+    for (const leaf of this.leaves) {
+      const c = (leaf.helper!.material as THREE.LineBasicMaterial).color;
+      if (this.drawsLevel(leaf, 0)) c.copy(LEVEL_SHOWN);
+      else if (fine.has(leaf.id)) c.copy(LEVEL_LOADING);
+      else if (this.drawsCoarse(leaf)) c.copy(LEVEL_SPARSE);
+      else c.copy(LEVEL_OFF);
+    }
+  }
+
+  setBoxes(on: boolean): void {
+    this.opts.boxes = on;
+    this.boxGroup.visible = on;
+  }
+
+  /** Re-run the selection on the next frame (after a live option change). */
+  invalidate(): void {
+    this.lastTick = 0;
+  }
+
+  /** Change the radii live; keeps exit > enter. */
+  setRadius(enterM: number): void {
+    const gap = this.opts.exitM - this.opts.enterM;
+    this.opts.enterM = Math.max(2, enterM);
+    this.opts.exitM = this.opts.enterM + gap;
+  }
+
+  stats(): FineStreamStats {
+    let drawingFine = 0;
+    let drawingCoarse = 0;
+    for (const leaf of this.leaves) {
+      if (this.drawsLevel(leaf, 0)) drawingFine++;
+      else if (this.drawsCoarse(leaf)) drawingCoarse++;
+    }
+    const chunks = this.internals.chunks;
+    const done = this.requests.filter((r) => r.outcome === "ok" && r.endMs !== undefined).map((r) => r.endMs! - r.startMs);
+    done.sort((a, b) => a - b);
+    const s = this.stream.stats;
+    return {
+      enterM: this.opts.enterM,
+      exitM: this.opts.exitM,
+      far: this.opts.far,
+      insideLeaves: this.leaves.filter((l) => l.inside).length,
+      selectedFine: this.selectedFine,
+      drawingFine,
+      drawingCoarse,
+      filesResident: chunks.filter((c) => c.data?.alive).length,
+      filesLoading: chunks.filter((c) => c.controller).length,
+      requests: this.requests.length,
+      aborted: this.requests.filter((r) => r.outcome === "aborted").length,
+      coarseRequests: this.requests.filter((r) => r.level > 0).length,
+      downloadedMB: s.downloadedBytes / 1e6,
+      visibleSplats: s.visibleSplats,
+      medianChunkMs: done.length ? done[done.length >> 1] : null,
+    };
+  }
+
+  dispose(): void {
+    this.boxGroup.removeFromParent();
+  }
+}
+
+function stripUndefined<T extends object>(o: T): Partial<T> {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
+}
+
+/** A small corner readout and keys: [ / ] radius, \ far mode, B leaf boxes. */
+export function attachFineHud(fine: FineStream, ui: HTMLElement): () => void {
+  const el = document.createElement("div");
+  el.className = "fine-hud";
+  el.style.cssText =
+    "position:fixed;left:8px;top:8px;z-index:50;font:12px/1.4 ui-monospace,Consolas,monospace;" +
+    "color:#e8e8e8;background:rgba(0,0,0,.6);padding:6px 8px;border-radius:4px;pointer-events:none;white-space:pre";
+  ui.appendChild(el);
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === "[") fine.setRadius(fine.opts.enterM - 5);
+    else if (e.key === "]") fine.setRadius(fine.opts.enterM + 5);
+    else if (e.key === "\\") fine.setFar(fine.opts.far === "none" ? "sparse" : "none");
+    else if (e.key === "b" || e.key === "B") fine.setBoxes(!fine.opts.boxes);
+    else return;
+    fine.invalidate();
+  };
+  window.addEventListener("keydown", onKey);
+  const timer = window.setInterval(() => {
+    const s = fine.stats();
+    el.textContent =
+      `fine radius  ${s.enterM} m in / ${s.exitM} m out   far: ${s.far}\n` +
+      `leaves       ${s.drawingFine} L0 drawn, ${s.selectedFine} selected, ${s.insideLeaves} in radius` +
+      (s.drawingCoarse ? `, ${s.drawingCoarse} sparse` : "") +
+      `\nfiles        ${s.filesResident} resident, ${s.filesLoading} loading\n` +
+      `requests     ${s.requests} (${s.aborted} cancelled, ${s.coarseRequests} L1/L2)   ${s.downloadedMB.toFixed(1)} MB\n` +
+      `chunk ready  ${s.medianChunkMs === null ? "-" : `${Math.round(s.medianChunkMs)} ms median`}   splats ${(s.visibleSplats / 1e6).toFixed(2)}M\n` +
+      `[ ] radius   \\ far sparse/none   B leaf boxes`;
+  }, 250);
+  return () => {
+    window.clearInterval(timer);
+    window.removeEventListener("keydown", onKey);
+    el.remove();
+  };
+}

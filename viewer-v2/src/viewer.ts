@@ -363,9 +363,20 @@ export class Viewer {
     group.name = "scene-meshes";
     this.scene.add(group);
     const results = await Promise.allSettled(this.config.meshes.map((m) => loader.loadAsync(m.url)));
+    const ghost = this.gsl && this.config.meshes.some((m) => m.style === "ghost") ? (await import("./gsl")).ghostStyle : null;
+    const mpu = this.config.navigation.metresPerUnit ?? 1;
     results.forEach((r, i) => {
-      if (r.status === "fulfilled") group.add(r.value.scene);
-      else this.errors.push(`Mesh "${this.config.meshes[i].url}" failed to load: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`);
+      if (r.status === "fulfilled") {
+        const spec = this.config.meshes[i];
+        const root = r.value.scene;
+        if (spec.matrix) {
+          root.matrixAutoUpdate = false;
+          root.matrix.fromArray(spec.matrix);
+        }
+        if (spec.hide?.length) for (const name of spec.hide) root.getObjectByName(name)?.removeFromParent();
+        if (spec.style === "ghost" && ghost) ghost(root, (spec.fadeM ?? [0, 0]).map((m) => m / mpu) as [number, number]);
+        group.add(root);
+      } else this.errors.push(`Mesh "${this.config.meshes[i].url}" failed to load: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`);
     });
   }
 

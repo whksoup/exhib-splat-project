@@ -1,0 +1,86 @@
+{
+  "renderer": "gsl",
+  "overlay": false,
+  "models": [
+    {
+      "url": "/exhib/splat/models/InsideCameras-LOD3-SH1/lod-meta.json"
+    }
+  ],
+  "budget": 17205198,
+  "speed": 1,
+  "camera": {
+    "position": [
+      -5.369,
+      -0.167,
+      6.973
+    ],
+    "target": [
+      -6.562,
+      -0.3,
+      8.451
+    ],
+    "fov": 60
+  },
+  "meshes": [
+    {
+      "url": "/exhib/splat/models/InsideCameras-LOD3-SH1/floor.glb"
+    },
+    {
+      "url": "/exhib/assets/oculus-clean/building.glb",
+      "matrix": [
+        0.0398367,
+        0,
+        -0.1296093,
+        0,
+        0,
+        0.1355932,
+        0,
+        0,
+        0.1296093,
+        0,
+        0.0398367,
+        0,
+        -1.600436,
+        3.1531406,
+        5.0168388,
+        1
+      ],
+      "style": "ghost",
+      "hide": [
+        "Floor",
+        "Floor_Centre"
+      ],
+      "fadeM": [
+        40,
+        60
+      ]
+    }
+  ],
+  "navigation": {
+    "collision": "/exhib/assets/splat-nav/b2-collision.glb",
+    "metresPerUnit": 7.375,
+    "fallbackFloorY": -0.5201,
+    "eyeHeight": 2.6,
+    "radius": 0.3,
+    "height": 2.8,
+    "stepHeight": 0.35,
+    "walkSpeed": 2.2,
+    "runSpeed": 4.5,
+    "spawn": {
+      "position": [
+        -5.369,
+        -0.167,
+        6.973
+      ],
+      "yaw": 141.1,
+      "pitch": -4
+    }
+  },
+  "fine": {
+    "enterM": 30,
+    "exitM": 40,
+    "frontier": 2,
+    "far": "none",
+    "boxes": false
+  }
+}

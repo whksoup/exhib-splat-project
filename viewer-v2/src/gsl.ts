@@ -23,7 +23,8 @@
  * for plain files (they load whole).
  */
 import * as THREE from "three";
-import { WebGPURenderer } from "three/webgpu";
+import { LineBasicNodeMaterial, MeshBasicNodeMaterial, WebGPURenderer } from "three/webgpu";
+import { cameraPosition, float, positionWorld, smoothstep } from "three/tsl";
 import {
   GaussianSplatRenderer,
   RadStreamScheduler,
@@ -416,4 +417,32 @@ export function webGpuInfo(renderer: WebGPURenderer): string {
   }
   const info = backend.device?.adapterInfo;
   return info ? `WebGPU: ${[info.vendor, info.architecture, info.description].filter(Boolean).join(" ")}` : "WebGPU";
+}
+
+/**
+ * An architectural shell that reads at a distance but never hides the nearby capture: unlit
+ * translucent faces plus crease edges, writing no depth. Splats write no depth either, so anything
+ * translucent would sit on top of them; the shell therefore fades out towards the camera,
+ * invisible inside `fade[0]` world units and full strength beyond `fade[1]` (the streamed fine
+ * radius), and shows where the capture is not loaded. glTF PBR materials would render black here
+ * (the splat scene has no lights), so the materials are replaced.
+ */
+export function ghostStyle(root: THREE.Object3D, fade: [number, number]): void {
+  const [near, far] = fade[1] > fade[0] ? fade : [0, 1e-6];
+  const strength = smoothstep(float(near), float(far), positionWorld.distance(cameraPosition));
+  const face = new MeshBasicNodeMaterial({ color: 0xd8d4cb, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  face.opacityNode = strength.mul(0.1);
+  const edge = new LineBasicNodeMaterial({ color: 0x6f6b62, transparent: true, depthWrite: false });
+  edge.opacityNode = strength.mul(0.9);
+  const meshes: THREE.Mesh[] = [];
+  root.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh);
+  });
+  for (const mesh of meshes) {
+    mesh.material = face;
+    mesh.renderOrder = 1;
+    const lines = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 30), edge);
+    lines.renderOrder = 1;
+    mesh.add(lines);
+  }
 }
