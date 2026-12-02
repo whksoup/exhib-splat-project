@@ -52,3 +52,27 @@ the config. floor.glb uses the "reveal" style: drawn only under leaves that curr
 from the same coverage mask. Spawn: 8 leaves, 5 L0 files, 40 MB, 2.2M splats, 0 L1/L2
 (`shots/r3-*.jpg`). No load-in animation of our own: the only transition is GSL's stock 200 ms
 opacity fade per leaf (fadeDurationMs default; `?gslFade=0` makes it instant).
+
+## Specs check: stock vs fine (2 Dec, `specs.mjs`, results in `specs/results.json`)
+
+Same scripted 44 s walk for both (teleported every frame, 2.2 m/s): 4 s at spawn, approach to the Mimus
+close view, 3 s dwell, walk 32 m into the room, 0.5 s 180° turn, walk back, 5 s dwell. Stock = the
+same viewer with `?fine=0` (deployed behaviour: desktop budget 17.2M, 10 s cooldown, floor always
+shown). Fresh Chrome profile per run, cache off, localhost (no throttling), 1600x900, DPR 1, vsync 60 Hz.
+3 runs each, alternating; runs were near-identical, medians below.
+
+| | stock | fine | change |
+|-|-|-|-|
+| Downloaded, whole walk | 257.8 MB | 118.1 MB | -54% |
+| Downloaded by the close view (8.3 s) | 46.2 MB | 39.6 MB | -14% |
+| Splats drawn, peak / median | 9.7M / 4.2M | 3.3M / 2.2M | -66% / -47% |
+| GPU frame time p50 / p95 (timestamp queries) | 2.88 / 3.67 ms | 0.98 / 2.42 ms | -66% / -34% |
+| GPU resident (splat data) peak | 923 MB | 311 MB | -66% |
+| CPU resident peak / JS heap peak | 1942 / 1654 MB | 651 / 566 MB | -66% |
+| Frame time p50 / p95 / p99 | 16.7 / 16.8 / 16.9 ms | same | vsync-capped |
+| Frames over 50 ms | 12 | 11 | |
+| L1/L2 requests | n/a | 0 | |
+
+Close view at 8.3 s is pixel-identical between the two (`specs/*-close.jpg`). Not covered: throttled
+bandwidth (time to sharp detail), a phone, and the visual cost (stock shows the whole room, fine shows
+only ~8 m around the visitor).

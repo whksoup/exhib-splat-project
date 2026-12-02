@@ -107,6 +107,24 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
     return;
   }
   const v = viewer;
+  // Measurement hook for the fine-streaming benchmark (reports/benchmarks/2026-12-02-fine-stream/specs.mjs).
+  (window as unknown as { walkStats: () => unknown }).walkStats = () => {
+    const streams = (v.gsl?.streams ?? []).map((s) => s.stats);
+    const total = (k: "downloadedBytes" | "visibleSplats" | "residentGpuBytes" | "residentCpuBytes" | "peakWasmMemoryBytes") =>
+      streams.reduce((a, s) => a + (s[k] ?? 0), 0);
+    const gpu = "summary" in v.gpu ? v.gpu.summary(600_000) : null;
+    return {
+      downloadedBytes: total("downloadedBytes"),
+      visibleSplats: total("visibleSplats"),
+      residentGpuBytes: total("residentGpuBytes"),
+      residentCpuBytes: total("residentCpuBytes"),
+      peakWasmBytes: total("peakWasmMemoryBytes"),
+      gpuMs: gpu,
+      pos: v.camera.position.toArray(),
+    };
+  };
+  (window as unknown as { walkTeleport: (p: [number, number, number], yaw: number, pitch?: number) => void }).walkTeleport = (p, yaw, pitch = 0) =>
+    nav.teleport({ position: p, yaw, pitch });
   connectWalk(
     {
       canvas: v.renderer.domElement,
