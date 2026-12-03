@@ -108,7 +108,8 @@ function publishModel({ name, dir }, out) {
   // The baked floor and other static meshes (the exhibition shows the Oculus floor
   // this way). Mesh URLs are page-relative, so a folder-relative one gets the
   // models/<name>/ prefix. A folder with a floor.glb but no meshes list gets it too.
-  const meshUrl = (u) => (/^(models\/|[a-z]+:|\/)/i.test(u) ? u : `models/${name}/${u.replace(/^\.\//, '')}`);
+  // A root-relative URL (the dev server's /models/<folder>/floor.glb) is kept by file name.
+  const meshUrl = (u) => (/^(models\/|[a-z]+:)/i.test(u) ? u : `models/${name}/${u.startsWith('/') ? path.posix.basename(u) : u.replace(/^\.\//, '')}`);
   const meshes = (local.meshes ?? []).map((m) => (typeof m === 'string' ? { url: meshUrl(m) } : { ...m, url: meshUrl(m.url) }));
   if (!meshes.length && fs.existsSync(path.join(dir, 'floor.glb'))) meshes.push({ url: `models/${name}/floor.glb` });
   if (meshes.length) config.meshes = meshes;
