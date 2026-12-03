@@ -105,6 +105,13 @@ function publishModel({ name, dir }, out) {
     ...(local.camera && { camera: local.camera }),
     ...(local.navigation && { navigation: local.navigation }),
   };
+  // The baked floor and other static meshes (the exhibition shows the Oculus floor
+  // this way). Mesh URLs are page-relative, so a folder-relative one gets the
+  // models/<name>/ prefix. A folder with a floor.glb but no meshes list gets it too.
+  const meshUrl = (u) => (/^(models\/|[a-z]+:|\/)/i.test(u) ? u : `models/${name}/${u.replace(/^\.\//, '')}`);
+  const meshes = (local.meshes ?? []).map((m) => (typeof m === 'string' ? { url: meshUrl(m) } : { ...m, url: meshUrl(m.url) }));
+  if (!meshes.length && fs.existsSync(path.join(dir, 'floor.glb'))) meshes.push({ url: `models/${name}/floor.glb` });
+  if (meshes.length) config.meshes = meshes;
   fs.writeFileSync(path.join(target, 'viewer.json'), JSON.stringify(config, null, 2) + '\n');
   return {
     entry: { name, kind: 'model', href: `?config=models/${encodeURIComponent(name)}/viewer.json`, parts: 1, splats, bytes, builtAt: fs.statSync(meta).mtime.toISOString() },
