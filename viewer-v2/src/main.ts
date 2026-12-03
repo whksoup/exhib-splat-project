@@ -75,6 +75,12 @@ async function main(): Promise<void> {
   app.hidden = true;
 
   const q = new URLSearchParams(window.location.search);
+  if (["1", "true"].includes(q.get("showcase") ?? "")) {
+    // Kiosk showcase: one splat along a camera path (src/showcase/main.ts).
+    const { runShowcase } = await import("./showcase/main");
+    await runShowcase(app, ui, await loadConfig(window.location.search));
+    return;
+  }
   if (isEmbedded(window.location.search)) {
     // Exhibition walk iframe (src/embed.ts): ?config=models/<name>/viewer.json&embedded=1&space=<id>.
     try {

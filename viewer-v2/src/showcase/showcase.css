@@ -1,0 +1,112 @@
+/* Showcase mode: full-bleed splat, no viewer chrome. The editor panel only with ?edit=1. */
+body.showcase {
+  background: #000;
+  cursor: none;
+}
+body.showcase-edit {
+  cursor: auto;
+}
+.showcase-error {
+  position: fixed;
+  inset: auto 16px 16px 16px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: rgba(120, 20, 20, 0.92);
+  color: #fff;
+  font: 14px/1.4 system-ui, sans-serif;
+}
+.sc-editor {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  width: min(360px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(14, 16, 20, 0.88);
+  color: #e8eaee;
+  font: 12px/1.4 system-ui, sans-serif;
+  z-index: 20;
+  backdrop-filter: blur(6px);
+}
+.sc-editor header {
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+.sc-editor .sc-model {
+  opacity: 0.6;
+}
+.sc-editor .sc-dirty {
+  color: #ffd400;
+}
+.sc-editor .sc-row {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0;
+}
+.sc-editor button {
+  flex: 1;
+  padding: 5px 6px;
+  border: 1px solid #3a3f48;
+  border-radius: 6px;
+  background: #22262d;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.sc-editor button:hover:not(:disabled) {
+  background: #2e333c;
+}
+.sc-editor button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.sc-editor .sc-scrub {
+  width: 100%;
+}
+.sc-editor .sc-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 10px;
+  margin: 6px 0;
+}
+.sc-editor .sc-grid label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.sc-editor .sc-grid input[type="number"] {
+  width: 64px;
+  background: #15181d;
+  color: inherit;
+  border: 1px solid #3a3f48;
+  border-radius: 4px;
+  padding: 2px 4px;
+}
+.sc-editor .sc-check {
+  justify-content: flex-start !important;
+}
+.sc-editor .sc-status {
+  white-space: pre-line;
+  padding: 6px 0;
+  color: #b9c0cc;
+}
+.sc-editor .sc-points {
+  margin: 4px 0;
+  padding-left: 22px;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+}
+.sc-editor .sc-points li {
+  cursor: pointer;
+  padding: 1px 0;
+}
+.sc-editor .sc-points li.sel {
+  color: #ffd400;
+}
+.sc-editor .sc-help {
+  margin: 6px 0 0;
+  opacity: 0.6;
+}

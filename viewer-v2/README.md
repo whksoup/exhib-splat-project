@@ -511,6 +511,29 @@ Chunk files (`.radc`) keep their names across rebuilds, so the viewer adds the
 scene's build time (`?v=`) to every scene file URL; a returning visitor never
 mixes a new header with chunks cached from the previous build.
 
+## Showcase mode (camera paths)
+
+`?showcase=1&config=models/<name>/viewer.json&path=<url of a path JSON>` flies the
+camera along a fixed path instead of letting the visitor walk. It is used by the In
+the Ether kiosk loop (`in-the-ether-prototype/dist/showcase/`, which also holds the
+path files and a how-to in `docs/showcase/README.md`).
+
+- `&autoplay` starts at once; otherwise the page waits for the parent's
+  `splat-showcase-play` message. `&loop` repeats instead of ending.
+- `&readyTimeout=<s>` caps the wait for the splat to finish loading.
+- `&fine=1&finePreset=radial` adds the radial trail load-in (needs a multi-level LoD build).
+- `&edit=1&save=<url>` opens the path editor (fly mode, path overlay, waypoint tools);
+  Save sends the JSON with `PUT` to `save`.
+
+Messages to the parent window: `splat-showcase-ready` `{durationS, lengthM, waitedMs}`,
+`splat-showcase-progress`, `splat-showcase-done`, `splat-showcase-failed` `{reason, message}`.
+The parent can send `splat-showcase-play`, `-pause` and `-seek` `{u}` (0..1 along the path). Same-origin
+callers can also use `window.splatShowcase` (`play`, `pause`, `seek`, `setPath`, `onState`).
+
+Code: `src/showcase/path.ts` (path format, validation, `PathPlayer`; tested in
+`path.test.ts`), `src/showcase/main.ts` (playback and messages), `src/showcase/editor.ts`
+(editor), `src/finePilot.ts` (fine/radial pilot shared with the embedded viewer).
+
 ## Embedding in the exhibition
 
 The In the Ether exhibition (`whksoup/in-the-ether-prototype`) shows a published model
