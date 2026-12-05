@@ -171,29 +171,37 @@ export class TrailBuild {
     return out.sort((a, b) => a.d - b.d).map((o) => o.id);
   }
 
-  /** Floor coverage: inside any full circle (red channel); painted at 20 Hz. */
+  /**
+   * Floor paint, 20 Hz: red = full-detail paint, blue = points paint, each soft-edged over softM
+   * (max over circles). The floor shader dissolves between solid, dense dots and sparse dots on these.
+   */
   paintMask(mask: CoverageMask): void {
     const now = performance.now();
     if (now - this.lastMask < 50) return;
     this.lastMask = now;
     const data = (mask.texture.image as { data: Uint8Array }).data;
-    const cs = this.circles.filter((c) => c.full > 1e-3);
-    for (let z = 0; z < MASK_RES; z++) {
-      const wz = mask.min.y + ((z + 0.5) / MASK_RES) * mask.size.y;
-      for (let x = 0; x < MASK_RES; x++) {
-        const wx = mask.min.x + ((x + 0.5) / MASK_RES) * mask.size.x;
-        let on = 0;
-        for (const c of cs) {
-          const dx = wx - c.x, dz = wz - c.z;
-          if (dx * dx + dz * dz <= c.full * c.full) {
-            on = 255;
-            break;
-          }
+    for (let i = 0; i < data.length; i += 4) (data[i] = 0), (data[i + 1] = 0), (data[i + 2] = 0);
+    const soft = Math.max(1e-4, this.params.softM / this.metresPerUnit);
+    const sx = MASK_RES / mask.size.x, sz = MASK_RES / mask.size.y;
+    const paint = (cx: number, cz: number, r: number, ch: number) => {
+      if (r <= 1e-4) return;
+      const x0 = Math.max(0, Math.floor((cx - r - mask.min.x) * sx)), x1 = Math.min(MASK_RES - 1, Math.ceil((cx + r - mask.min.x) * sx));
+      const z0 = Math.max(0, Math.floor((cz - r - mask.min.y) * sz)), z1 = Math.min(MASK_RES - 1, Math.ceil((cz + r - mask.min.y) * sz));
+      for (let z = z0; z <= z1; z++) {
+        const wz = mask.min.y + (z + 0.5) / sz;
+        for (let x = x0; x <= x1; x++) {
+          const wx = mask.min.x + (x + 0.5) / sx;
+          const d = Math.hypot(wx - cx, wz - cz);
+          if (d >= r) continue;
+          const v = Math.round(255 * Math.min(1, (r - d) / soft));
+          const o = (z * MASK_RES + x) * 4 + ch;
+          if (v > data[o]) data[o] = v;
         }
-        const o = (z * MASK_RES + x) * 4;
-        data[o] = on;
-        data[o + 1] = 0;
       }
+    };
+    for (const c of this.circles) {
+      paint(c.x, c.z, c.full, 0);
+      paint(c.x, c.z, c.points, 2);
     }
     mask.texture.needsUpdate = true;
   }

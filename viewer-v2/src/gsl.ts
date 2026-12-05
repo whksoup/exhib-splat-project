@@ -24,7 +24,7 @@
  */
 import * as THREE from "three";
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial, WebGPURenderer } from "three/webgpu";
-import { abs, cameraPosition, float, instanceIndex, max, mix, mx_noise_float, positionLocal, positionWorld, sin, smoothstep, step, texture, time, uniform, vec3 } from "three/tsl";
+import { abs, cameraPosition, dot, float, floor, fract, instanceIndex, max, mix, mx_noise_float, positionLocal, positionWorld, sin, smoothstep, step, texture, time, uniform, vec2, vec3 } from "three/tsl";
 import {
   GaussianSplatRenderer,
   RadStreamScheduler,
@@ -493,14 +493,46 @@ function pulseCoverage(mask: CoverageMask) {
  * loading in with the leaves above it, with the blue shimmer on the moving edge. It stays opaque and
  * writes depth where shown.
  */
+/**
+ * Floor as points (brush preset): with `points` on, the floor dissolves like the splats around it.
+ * The coverage mask's red channel (full-detail paint, soft-edged) shows the solid floor through a
+ * per-cell dissolve; its blue channel (points paint) shows a dense dot grid; everywhere else a sparse
+ * dot grid, each dot coloured by the floor texture beneath it. Cells and dots in world units.
+ */
+export const floorFx = {
+  points: uniform(0),
+  sparseCell: uniform(1),
+  denseCell: uniform(0.3),
+  dotFrac: uniform(0.16),
+  sparseOpacity: uniform(1),
+};
+
+/** 1 inside a round dot centred in each `cell`-sized square of the floor plane. */
+function floorDots(cell: typeof floorFx.sparseCell) {
+  const g = fract(positionWorld.xz.div(cell)).sub(0.5);
+  return float(1).sub(step(floorFx.dotFrac, g.length()));
+}
+/** A stable random value per `cell`-sized square. */
+function cellHash(cell: typeof floorFx.sparseCell) {
+  const c = floor(positionWorld.xz.div(cell));
+  return fract(sin(dot(c, vec2(12.9898, 78.233))).mul(43758.5453));
+}
+
 export function revealStyle(root: THREE.Object3D, mask: CoverageMask): void {
   const { covered, band } = pulseCoverage(mask);
+  const m = texture(mask.texture, positionWorld.xz.sub(uniform(mask.min)).div(uniform(mask.size)));
+  // Brush preset: solid where the full-detail paint beats a per-cell threshold, dense dots where the
+  // points paint does, sparse dots elsewhere.
+  const solid = step(cellHash(floorFx.denseCell), m.r);
+  const dense = floorDots(floorFx.denseCell).mul(step(cellHash(floorFx.sparseCell), m.b));
+  const sparse = floorDots(floorFx.sparseCell).mul(floorFx.sparseOpacity);
+  const pointsAlpha = max(solid, max(dense, sparse));
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
     const old = mesh.material as THREE.MeshBasicMaterial;
     const mat = new MeshBasicNodeMaterial({ map: old.map ?? null, color: old.color ?? new THREE.Color(0xffffff), side: old.side });
-    mat.opacityNode = max(covered, band);
+    mat.opacityNode = mix(max(covered, band), pointsAlpha, floorFx.points);
     mat.alphaTest = 0.5;
     const base = old.map ? texture(old.map).rgb : vec3(1, 1, 1);
     mat.colorNode = mix(base, vec3(SHIMMER.r, SHIMMER.g, SHIMMER.b).mul(1.6), band.mul(0.85));

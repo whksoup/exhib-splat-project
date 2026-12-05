@@ -238,3 +238,11 @@ immediately around the visitor never unloads. Chunk arrivals fade in over 500 ms
 10 m ahead, so detail no longer appears chunk by chunk. Panel: brush ahead, edge softness, chunk
 fade-in, fade-by-cover vs fade-by-age, stroke hold / fade / spacing / max. `frames/brush-sheet.png`
 (walk into the room, turn back at 13 s, strokes fade around 20-22 s while the floor at the visitor stays).
+
+## Update (ka, 5 Dec): the floor mesh shows as points too (brush preset)
+
+`floorFx` in gsl.ts: the floor's reveal shader now dissolves like the splats. The brush paints the
+coverage mask softly (red = full-detail paint, blue = points paint, soft over the brush edge). The
+floor is solid where the red paint beats a per-25 cm-cell random threshold, a dense dot grid (25 cm)
+where the blue paint does, and a sparse dot grid (90 cm) elsewhere; each dot takes the floor texture's
+colour beneath it. Off in the other presets. `frames/floor-points-*.jpg`.

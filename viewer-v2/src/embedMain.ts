@@ -149,6 +149,13 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
             ctl.trail = trail;
             fine.selectionHook = () => trail.wantedFull();
             fine.maskHook = (m) => trail.paintMask(m);
+            // The floor dissolves into points like the splats (gsl.ts floorFx), cells sized in metres.
+            void import("./gsl").then(({ floorFx }) => {
+              const mpu = config.navigation.metresPerUnit ?? 1;
+              floorFx.points.value = 1;
+              floorFx.sparseCell.value = 0.9 / mpu;
+              floorFx.denseCell.value = 0.25 / mpu;
+            });
             trail.fineFade = (ms) => ((fine as unknown as { internals: { fadeDurationMs: number } }).internals.fadeDurationMs = ms);
             const look = new THREE.Vector3();
             v.onFrame.unshift(({ now }) => trail.update(v.camera.position, v.camera.getWorldDirection(look), now));
