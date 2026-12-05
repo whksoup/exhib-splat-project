@@ -149,7 +149,9 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
             ctl.trail = trail;
             fine.selectionHook = () => trail.wantedFull();
             fine.maskHook = (m) => trail.paintMask(m);
-            v.onFrame.unshift(({ now }) => trail.update(v.camera.position, now));
+            trail.fineFade = (ms) => ((fine as unknown as { internals: { fadeDurationMs: number } }).internals.fadeDurationMs = ms);
+            const look = new THREE.Vector3();
+            v.onFrame.unshift(({ now }) => trail.update(v.camera.position, v.camera.getWorldDirection(look), now));
           });
         }
         if (density) {
@@ -352,7 +354,7 @@ function fineControls(
     { kind: "heading", label: `Preset: ${o.preset === "density" ? "sparse to dense" : "triangles + pulse"}` },
     { kind: "button", label: "Switch to sparse to dense", run: () => switchPreset("density") },
     { kind: "button", label: "Switch to triangles + pulse", run: () => switchPreset("triangles") },
-    { kind: "button", label: "Switch to radial trail", run: () => switchPreset("radial") },
+    { kind: "button", label: "Switch to brush (radial)", run: () => switchPreset("radial") },
     { kind: "heading", label: "Sparse to dense" },
     { kind: "range", label: "Denser points size (mid level)", min: 0.02, max: 1, step: 0.01, get: () => ctl.density?.params.pointScale ?? 0, set: (v) => ctl.density && (ctl.density.params.pointScale = v) },
     { kind: "toggle", label: "Extra step: mid level at full size", get: () => ctl.density?.params.useMid ?? false, set: (v) => ctl.density && (ctl.density.params.useMid = v) },
@@ -400,11 +402,13 @@ function trailControls(ctl: {
   trail?: import("./fineTrail").TrailBuild;
 }): import("./fineDebug").Control[] {
   const t = () => ctl.trail?.params;
-  const range = (label: string, key: keyof import("./fineTrail").TrailParams, min: number, max: number, step: number, unit = ""): import("./fineDebug").Control => ({
+  type TP = import("./fineTrail").TrailParams;
+  type NumKey = { [K in keyof TP]: TP[K] extends number ? K : never }[keyof TP];
+  const range = (label: string, key: NumKey, min: number, max: number, step: number, unit = ""): import("./fineDebug").Control => ({
     kind: "range", label, min, max, step, unit, get: () => t()?.[key] ?? 0, set: (v) => t() && (t()![key] = v),
   });
   return [
-    { kind: "heading", label: "Preset: radial trail" },
+    { kind: "heading", label: "Preset: brush (radial)" },
     { kind: "button", label: "Switch to sparse to dense", run: () => switchPreset("density") },
     { kind: "button", label: "Switch to triangles + pulse", run: () => switchPreset("triangles") },
     { kind: "heading", label: "Around you" },
@@ -412,12 +416,15 @@ function trailControls(ctl: {
     range("Points radius", "pointsM", 4, 60, 1, " m"),
     range("Load ahead by", "lookAheadM", 0, 20, 1, " m"),
     range("Points size (mid level)", "pointScale", 0.02, 1, 0.01),
-    range("Reveal edge softness", "softM", 0, 4, 0.1, " m"),
-    { kind: "heading", label: "Trail" },
-    range("Trail holds for", "delayS", 0, 30, 0.5, " s"),
-    range("Then fades over", "fadeS", 0.2, 20, 0.2, " s"),
-    range("Trail sample spacing", "spacingM", 0.5, 8, 0.5, " m"),
-    range("Max trail samples", "maxSamples", 2, 48, 1),
+    range("Brush edge softness", "softM", 0, 6, 0.1, " m"),
+    range("Brush ahead of you", "forwardM", 0, 10, 0.5, " m"),
+    range("Chunk fade-in", "fadeInMs", 0, 2000, 50, " ms"),
+    { kind: "heading", label: "Strokes" },
+    { kind: "toggle", label: "Fade only once the brush has left (off: fade by age)", get: () => t()?.fadeMode === "cover", set: (v) => t() && (t()!.fadeMode = v ? "cover" : "age") },
+    range("Strokes hold for", "delayS", 0, 30, 0.5, " s"),
+    range("Then fade over", "fadeS", 0.2, 20, 0.2, " s"),
+    range("Stroke spacing", "spacingM", 0.5, 8, 0.5, " m"),
+    range("Max strokes", "maxSamples", 2, 96, 1),
     { kind: "heading", label: "Unloaded space" },
     { kind: "range", label: "Point cloud dot size", min: 0.01, max: 0.5, step: 0.01, get: () => ctl.dots?.dotScale ?? 0, set: (v) => ctl.dots && (ctl.dots.dotScale = v) },
     { kind: "range", label: "Point cloud opacity", min: 0, max: 1, step: 0.05, get: () => ctl.dots?.dotOpacity ?? 0, set: (v) => ctl.dots && (ctl.dots.dotOpacity = v) },

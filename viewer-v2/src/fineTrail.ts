@@ -1,6 +1,10 @@
 /**
- * Radial trail (fine-streaming pilot, preset "radial"): sparse to dense around the visitor, fading
- * back to sparse behind them.
+ * Brush (fine-streaming pilot, preset "radial"): the visitor is a brush. Space within the brush's
+ * radius is painted (sparse to dense: dots -> mid-level points -> full detail, with a soft edge), and
+ * the painted strokes stay while the brush is near them, then fade back to dots once the visitor has
+ * been away from them for `delayS` (fadeMode "cover"; "age" = the older radial trail, fading by time
+ * since a stroke was laid). The brush centre sits `forwardM` ahead along the view, so painting leads
+ * the visitor. Chunk arrivals fade in (`fadeInMs`) so data loading never pops a block into view.
  *
  * Circles on the floor: one at the visitor, and one per trail sample dropped every `spacingM` along
  * their path. A sample keeps full size for `delayS`, then shrinks to nothing over `fadeS`. Each
@@ -36,24 +40,35 @@ export interface TrailParams {
   /** Soft edge of the reveals, metres. */
   softM: number;
   maxSamples: number;
+  /** Brush centre ahead of the visitor along the view, metres. */
+  forwardM: number;
+  /** "cover": a stroke fades only after the brush has left it for delayS; "age": by time since laid. */
+  fadeMode: "cover" | "age";
+  /** Chunk arrivals fade in over this long, ms (full detail and points). */
+  fadeInMs: number;
 }
 
 export const TRAIL_DEFAULTS: TrailParams = {
   fullM: 8,
-  pointsM: 20,
-  lookAheadM: 6,
-  delayS: 6,
-  fadeS: 4,
-  spacingM: 2,
+  pointsM: 18,
+  lookAheadM: 10,
+  delayS: 8,
+  fadeS: 5,
+  spacingM: 1.5,
   pointScale: 0.1,
-  softM: 0.8,
-  maxSamples: 24,
+  softM: 2.5,
+  maxSamples: 64,
+  forwardM: 2,
+  fadeMode: "cover",
+  fadeInMs: 500,
 };
 
 interface Sample {
   x: number;
   z: number;
   t: number;
+  /** Last time the brush covered this stroke. */
+  covered: number;
 }
 
 type Batch = THREE.Object3D & { edits: SplatEdit[] | null };
@@ -73,6 +88,8 @@ export class TrailBuild {
   private readonly edits = new WeakMap<object, SplatEdit[]>();
   private circles: { x: number; z: number; full: number; points: number; current: boolean }[] = [];
   private lastMask = 0;
+  /** Set by the host: apply the fade-in to the full-detail stream. */
+  fineFade?: (ms: number) => void;
 
   constructor(
     private readonly leaves: () => { id: number; box: THREE.Box3 }[],
@@ -93,16 +110,27 @@ export class TrailBuild {
   }
 
   /** Every frame, before the fine stream selects. */
-  update(p: THREE.Vector3, now: number): void {
+  update(eye: THREE.Vector3, dir: THREE.Vector3, now: number): void {
     const P = this.params;
     const u = 1 / this.metresPerUnit;
-    // Trail samples.
-    const last = this.samples[this.samples.length - 1];
-    if (!last || Math.hypot(p.x - last.x, p.z - last.z) >= P.spacingM * u) this.samples.push({ x: p.x, z: p.z, t: now });
+    // The brush centre, a little ahead of the visitor.
+    const fl = Math.hypot(dir.x, dir.z) || 1;
+    const p = new THREE.Vector3(eye.x + (dir.x / fl) * P.forwardM * u, eye.y, eye.z + (dir.z / fl) * P.forwardM * u);
+    // Strokes: the brush refreshes every stroke it covers, and lays a new one where none is close.
+    const reach = P.fullM * u;
+    let near = false;
+    for (const s of this.samples) {
+      const d = Math.hypot(p.x - s.x, p.z - s.z);
+      if (d <= reach) s.covered = now;
+      if (d < P.spacingM * u) near = true;
+    }
+    if (!near) this.samples.push({ x: p.x, z: p.z, t: now, covered: now });
+    const born = (s: Sample) => (P.fadeMode === "cover" ? s.covered : s.t);
     const life = (P.delayS + P.fadeS) * 1000;
-    this.samples = this.samples.filter((s) => now - s.t < life).slice(-P.maxSamples);
+    this.samples = this.samples.filter((s) => now - born(s) < life);
+    if (this.samples.length > P.maxSamples) this.samples = this.samples.sort((a, b) => born(a) - born(b)).slice(-P.maxSamples);
     const k = (s: Sample) => {
-      const age = (now - s.t) / 1000;
+      const age = (now - born(s)) / 1000;
       const x = THREE.MathUtils.clamp((age - P.delayS) / Math.max(1e-3, P.fadeS), 0, 1);
       return 1 - x * x * (3 - 2 * x);
     };
@@ -118,6 +146,8 @@ export class TrailBuild {
 
     // Loading: the points level for the outer circles, look-ahead on the visitor's own.
     this.points.scale = P.pointScale;
+    this.points.internals.fadeDurationMs = P.fadeInMs;
+    this.fineFade?.(P.fadeInMs);
     this.points.select(this.wanted((c) => c.points + (c.current ? P.lookAheadM * u : 0)));
 
     // Reveals.

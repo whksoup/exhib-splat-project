@@ -227,3 +227,14 @@ softness, trail hold / fade / spacing / max samples, dots, grid.
 Specs walk (1 run): radial 229 MB vs density 256 MB, GPU 2.42 / 3.47 ms (p50 / p95) vs 2.62 / 3.34,
 median splats drawn 8.3M vs 5.8M (the trail keeps more loaded), GPU memory 869 vs 812 MB.
 `frames/radial-trail-sheet.png`: walk spawn -> room centre, turn back at 10.5 s, trail fades by ~20 s.
+
+## Update (ka, 5 Dec): the radial preset becomes a brush
+
+The visitor is a brush: its centre sits 2 m ahead along the view; everything within its radius is
+painted (dots -> mid-level points within 18 m -> full detail within 8 m, 2.5 m soft edge). Strokes
+(one per 1.5 m of new ground, up to 64) are refreshed whenever the brush covers them, and fade back
+to dots only once the visitor has been away from them for 8 s (then over 5 s), so the space
+immediately around the visitor never unloads. Chunk arrivals fade in over 500 ms and loading looks
+10 m ahead, so detail no longer appears chunk by chunk. Panel: brush ahead, edge softness, chunk
+fade-in, fade-by-cover vs fade-by-age, stroke hold / fade / spacing / max. `frames/brush-sheet.png`
+(walk into the room, turn back at 13 s, strokes fade around 20-22 s while the floor at the visitor stays).
