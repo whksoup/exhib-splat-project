@@ -3,7 +3,10 @@
   "overlay": false,
   "models": [
     {
-      "url": "/exhib/splat/models/Lobby-10M-LOD3-SH1/lod-meta.json"
+      "url": "/exhib/splat/models/Lobby-10M-LOD3-SH1/lod-meta.json",
+      "tiers": {
+        "high": "/exhib/splat/models/Lobby-10M-LOD3-SH3/lod-meta.json"
+      }
     }
   ],
   "budget": 9895691,

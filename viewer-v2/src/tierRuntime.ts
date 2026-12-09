@@ -17,6 +17,20 @@ export interface TierStatus {
   lastStep?: GovernorStep;
 }
 
+/** The WebGL renderer string from a throwaway context ("" when unavailable). */
+function webglRenderer(): string {
+  try {
+    const gl = document.createElement("canvas").getContext("webgl2") ?? document.createElement("canvas").getContext("webgl");
+    if (!gl) return "";
+    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+    const name = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return name;
+  } catch {
+    return "";
+  }
+}
+
 export interface TierHooks {
   /** The governor waits for this too (the brush director arms it once the full room has taken over). */
   armed?: () => boolean;
@@ -34,13 +48,23 @@ export function attachTier(viewer: Viewer, config: ViewerConfig, hooks: TierHook
   if (!choice || choice === "off") return null;
   if (viewer.device.mobile || viewer.device.profile.id !== "desktop") return null;
 
-  const gpu = viewer.gpuInfo();
+  // WebGPU's adapter info often names only vendor + architecture ("nvidia blackwell"); Chrome's WebGL
+  // renderer string names the model ("ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 ...)"), so ask both.
+  const gpu = [viewer.gpuInfo(), webglRenderer()].filter(Boolean).join(" | ");
   const guess = guessTier(gpu);
   const forced = choice !== "auto";
   const base = TIERS[forced ? choice : guess.tier];
   const tier = config.tierTargetMs ? { ...base, targetMs: config.tierTargetMs } : base;
   // An unsure guess may climb to the full budget if frame times allow.
   const ceiling = forced || guess.sure ? tier : TIERS.high;
+  // Per-tier builds of a model (ModelSpec.tiers): picked from the starting tier, before anything loads.
+  for (const m of config.models) {
+    const url = m.tiers?.[tier.id];
+    if (url && url !== m.url) {
+      console.info(`[tier] ${tier.id}: ${m.url} -> ${url}`);
+      m.url = url;
+    }
+  }
   const modelBudget = viewer.budget;
   const governor = new FrameGovernor(tier, modelBudget, ceiling);
   const basePixelRatio = Math.min(window.devicePixelRatio || 1, tier.maxPixelRatio, config.pixelRatio ?? Infinity);

@@ -60,7 +60,10 @@ export function guessTier(gpu: string): { tier: TierId; reason: string; sure: bo
   // Integrated graphics.
   if (/intel.*(uhd|hd graphics|iris)|intel\(r\) (uhd|hd)|\bgen-1[12]lp\b|radeon\(tm\) graphics|radeon graphics|vega \d+ graphics|adreno|mali|swiftshader|llvmpipe|microsoft basic/.test(s))
     return { tier: "low", reason: "integrated or software GPU", sure: true };
-  // Intel Arc, Apple (WebGPU hides the chip), older, older/entry discrete cards.
+  // Apple silicon: Chrome's WebGL string names the chip ("ANGLE Metal Renderer: Apple M1"); WebGPU says only "apple".
+  if (/apple m\d+ (pro|max|ultra)/.test(s)) return { tier: "high", reason: "Apple Pro/Max/Ultra", sure: true };
+  if (/apple m\d+\b/.test(s)) return { tier: "mid", reason: "Apple M-series base chip", sure: true };
+  // Intel Arc, Apple (chip hidden), older, older/entry discrete cards.
   if (/gtx (9\d\d|10[5-7]\d|16\d\d)|rtx (2050|2060|3050|3060|4050|4060)|rx (5[5-7]00|6[4-6]00|7600)|\barc a[3-7]\d\d|\bapple\b/.test(s))
     return { tier: "mid", reason: "mid-range GPU", sure: !/apple/.test(s) };
   if (/rtx (20[7-8]0|30[7-9]0|40[7-9]0|50[6-9]0)|rx (6[7-9]00|7[7-9]00|9070)/.test(s))

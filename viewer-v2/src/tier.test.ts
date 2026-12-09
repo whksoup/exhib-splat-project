@@ -10,11 +10,16 @@ describe("guessTier", () => {
     ["ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Direct3D11)", "high"],
     ["WebGPU: nvidia blackwell", "mid"],
     ["WebGPU", "mid"],
+    ["WebGPU: apple metal-3 | ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)", "mid"],
+    ["ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Max, Unspecified Version)", "high"],
+    ["WebGPU: nvidia blackwell | ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 (0x00002C02) Direct3D11 vs_5_0 ps_5_0, D3D11)", "high"],
   ])("%s -> %s", (gpu, tier) => expect(guessTier(gpu).tier).toBe(tier));
 
   it("marks hidden models as unsure", () => {
     expect(guessTier("WebGPU: nvidia blackwell").sure).toBe(false);
     expect(guessTier("NVIDIA GeForce RTX 3060").sure).toBe(true);
+    expect(guessTier("ANGLE Metal Renderer: Apple M1").sure).toBe(true);
+    expect(guessTier("WebGPU: apple metal-3").sure).toBe(false);
   });
 });
 

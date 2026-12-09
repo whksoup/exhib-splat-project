@@ -34,6 +34,11 @@ export interface ModelSpec {
   id?: string;
   /** Column-major 4x4 of the mesh inside Viewer.root (scene editor; identity when omitted). */
   matrix?: number[];
+  /**
+   * Another build of the same model per desktop GPU tier (src/tierRuntime.ts), e.g. the Lobby's SH3 set for
+   * "high" while `url` is the lighter SH1 set (phones, mid and low). Same frame and budget; chosen once, before loading.
+   */
+  tiers?: Partial<Record<TierId, string>>;
 }
 
 export interface CameraSpec {
