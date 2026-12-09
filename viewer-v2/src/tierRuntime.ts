@@ -26,7 +26,8 @@ export function attachTier(viewer: Viewer, config: ViewerConfig): { status: () =
   const gpu = viewer.gpuInfo();
   const guess = guessTier(gpu);
   const forced = choice !== "auto";
-  const tier = TIERS[forced ? choice : guess.tier];
+  const base = TIERS[forced ? choice : guess.tier];
+  const tier = config.tierTargetMs ? { ...base, targetMs: config.tierTargetMs } : base;
   // An unsure guess may climb to the full budget if frame times allow.
   const ceiling = forced || guess.sure ? tier : TIERS.high;
   const modelBudget = viewer.budget;

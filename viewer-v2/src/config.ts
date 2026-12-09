@@ -128,6 +128,8 @@ export interface ViewerConfig {
   tier?: TierId | "auto" | "off";
   /** With a tier: adapt budget and resolution to frame time (default on). ?governor=0 turns it off. */
   governor?: boolean;
+  /** Override the tier's frame-time target in ms (testing the governor on a fast GPU: ?tierTargetMs=2). */
+  tierTargetMs?: number;
   /** Show the tier / governor readout (?tierHud=1). */
   tierHud?: boolean;
 }
@@ -334,6 +336,7 @@ export async function loadConfig(search = window.location.search, base?: ViewerC
     ...(tierParam(q.get("tier") ?? file.tier) && { tier: tierParam(q.get("tier") ?? file.tier) }),
     governor: bool(q.get("governor")) ?? file.governor ?? true,
     tierHud: bool(q.get("tierHud")) ?? file.tierHud ?? false,
+    ...((num(q.get("tierTargetMs")) ?? 0) > 0 && { tierTargetMs: num(q.get("tierTargetMs")) }),
   };
 }
 
