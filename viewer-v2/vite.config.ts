@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
+import basicSsl from "@vitejs/plugin-basic-ssl";
 import { modelFilesPlugin } from "./dev-server/modelFiles.ts";
 import { planExportPlugin } from "./dev-server/planExport.ts";
 import { alignTransformPlugin } from "./dev-server/alignTransform.ts";
@@ -24,6 +25,9 @@ export default defineConfig({
     __GSL_VERSION__: JSON.stringify(gslPkg.version),
   },
   plugins: [
+    // VITE_HTTPS=1: self-signed https, so a laptop on the LAN gets a secure page (WebGPU needs one)
+    // without Chrome's insecure-origin flag. Accept the certificate warning once.
+    ...(process.env.VITE_HTTPS ? [basicSsl()] : []),
     modelFilesPlugin({
       mounts: [
         // Scene folders: /scenes/<name>/scene.json, /scenes/<name>/build/<name>-lod.rad, /scenes/<name>/nav/...
