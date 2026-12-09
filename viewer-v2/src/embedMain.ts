@@ -66,6 +66,11 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
     return;
   }
   const device = resolveDevice(config.device);
+  // The brush intro runs three streams of the model at once and is untested on phones (iOS kills tabs past
+  // ~1 GB GPU): phones keep plain streaming under mobileBudget. ?brushIntro=1 forces it for testing.
+  if (config.fine?.intro && (device.mobile || device.profile.id !== "desktop") && new URLSearchParams(location.search).get("brushIntro") !== "1") {
+    delete config.fine;
+  }
   config.budget = effectiveBudget(config, device);
 
   if (config.renderer === "supersplat") {
