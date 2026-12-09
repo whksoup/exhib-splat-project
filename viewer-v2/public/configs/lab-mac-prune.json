@@ -1,0 +1,67 @@
+{
+  "renderer": "gsl",
+  "overlay": false,
+  "models": [
+    {
+      "url": "/exhib/splat/models/ArtScienceLab-V3-1Dec-Prune-LOD3-SH1/lod-meta.json"
+    }
+  ],
+  "budget": 8492093,
+  "speed": 1,
+  "camera": {
+    "position": [
+      0.0609,
+      0.1265,
+      -0.1493
+    ],
+    "target": [
+      5.0609,
+      0.1265,
+      -0.1336
+    ],
+    "fov": 60
+  },
+  "navigation": {
+    "metresPerUnit": 3.25,
+    "eyeHeight": 1.7,
+    "radius": 0.3,
+    "height": 2.8,
+    "stepHeight": 0.35,
+    "walkSpeed": 2.2,
+    "runSpeed": 4.5,
+    "spawn": {
+      "position": [
+        0.0609,
+        0.1265,
+        -0.1493
+      ],
+      "yaw": -90.18,
+      "pitch": 0
+    },
+    "fallbackFloorY": -0.3966
+  },
+  "tier": "auto",
+  "tierHud": true,
+  "fine": {
+    "preset": "radial",
+    "intro": true,
+    "enterM": 2,
+    "exitM": 8,
+    "frontier": 2,
+    "far": "sparse",
+    "boxes": false,
+    "anim": "grow",
+    "pointScale": 0.15,
+    "mode": "region",
+    "regionDepth": 3,
+    "dotScale": 0.05,
+    "dotOpacity": 0.8,
+    "void": "cloud",
+    "animSpeed": 0.5,
+    "pulseMs": 600,
+    "prefetchM": 8,
+    "build": "tess",
+    "minBuildMs": 1500
+  },
+  "walkBenchYaw": 180
+}

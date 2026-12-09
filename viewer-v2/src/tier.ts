@@ -44,7 +44,8 @@ export interface Tier {
   /**
    * GSL streaming: drop detail the view left after this long (ms), and load this many chunks at once.
    * A 4 s cooldown on mid made a 26 s walk download the Lobby twice (424 MB for a 193 MB model):
-   * turning away and back evicted and refetched. Memory is better saved by the lighter builds.
+   * turning away and back evicted and refetched; 10 s brought it to 292 MB but held 1.2 GB CPU / 509 MB GPU.
+   * Mid sits between (7 s); the pruned builds are what really bring memory down.
    */
   cooldownMs: number;
   maxConcurrentLoads: number;
@@ -52,7 +53,7 @@ export interface Tier {
 
 export const TIERS: Record<TierId, Tier> = {
   high: { id: "high", maxBudget: null, minBudget: 4_000_000, maxPixelRatio: 2, minScale: 0.75, startScale: 1, targetMs: 17.5, maxStdDev: Math.sqrt(8), minAlpha: 0.5 / 255, motionScale: 1, cooldownMs: 10000, maxConcurrentLoads: 4 },
-  mid: { id: "mid", maxBudget: 5_000_000, minBudget: 2_000_000, maxPixelRatio: 1, minScale: 0.7, startScale: 1, targetMs: 22, maxStdDev: Math.sqrt(6), minAlpha: 1 / 255, motionScale: 0.75, cooldownMs: 10000, maxConcurrentLoads: 3 },
+  mid: { id: "mid", maxBudget: 5_000_000, minBudget: 2_000_000, maxPixelRatio: 1, minScale: 0.7, startScale: 1, targetMs: 22, maxStdDev: Math.sqrt(6), minAlpha: 1 / 255, motionScale: 0.75, cooldownMs: 7000, maxConcurrentLoads: 3 },
   low: { id: "low", maxBudget: 3_000_000, minBudget: 1_500_000, maxPixelRatio: 1, minScale: 0.6, startScale: 0.75, targetMs: 25, maxStdDev: Math.sqrt(5), minAlpha: 2 / 255, motionScale: 0.65, cooldownMs: 6000, maxConcurrentLoads: 2 },
 };
 

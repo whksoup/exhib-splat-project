@@ -72,5 +72,6 @@
     "intro": true
   },
   "tier": "auto",
-  "tierHud": true
+  "tierHud": true,
+  "walkBenchYaw": 45
 }

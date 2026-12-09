@@ -1,0 +1,77 @@
+{
+  "renderer": "gsl",
+  "overlay": false,
+  "models": [
+    {
+      "url": "/exhib/splat/models/InsideCameras-Tidy-Prune-LOD3-SH1/lod-meta.json"
+    }
+  ],
+  "budget": 9180350,
+  "speed": 1,
+  "camera": {
+    "position": [
+      -5.369,
+      -0.167,
+      6.973
+    ],
+    "target": [
+      -6.562,
+      -0.3,
+      8.451
+    ],
+    "fov": 60
+  },
+  "meshes": [
+    {
+      "url": "/exhib/splat/models/InsideCameras-Tidy-LOD3-SH1/floor-ocean.glb",
+      "style": "reveal"
+    },
+    {
+      "url": "/exhib/splat/models/InsideCameras-Tidy-LOD3-SH1/entrance.glb"
+    }
+  ],
+  "navigation": {
+    "collision": "/exhib/assets/splat-nav/b2-collision.glb",
+    "metresPerUnit": 7.375,
+    "fallbackFloorY": -0.5201,
+    "eyeHeight": 2.6,
+    "radius": 0.3,
+    "height": 2.8,
+    "stepHeight": 0.35,
+    "walkSpeed": 2.2,
+    "runSpeed": 4.5,
+    "spawn": {
+      "position": [
+        -5.369,
+        -0.167,
+        6.973
+      ],
+      "yaw": 141.1,
+      "pitch": -4
+    }
+  },
+  "fine": {
+    "enterM": 2,
+    "exitM": 8,
+    "frontier": 2,
+    "far": "sparse",
+    "boxes": false,
+    "anim": "grow",
+    "pointScale": 0.15,
+    "mode": "region",
+    "regionDepth": 3,
+    "dotScale": 0.05,
+    "dotOpacity": 0.8,
+    "void": "cloud",
+    "animSpeed": 0.5,
+    "pulseMs": 600,
+    "prefetchM": 8,
+    "build": "tess",
+    "minBuildMs": 1500,
+    "preset": "radial",
+    "intro": true
+  },
+  "tier": "auto",
+  "tierHud": true,
+  "walkBenchYaw": 45
+}
