@@ -29,8 +29,10 @@ export interface BrushDirectorOptions {
   introMinMs: number;
   /** ...until the near chunks are in, and at most this long. */
   introMaxMs: number;
-  /** How fast the circle grows out over the room / shrinks back (metres per second). */
+  /** How fast the circle grows out over the room / shrinks back (metres per second)... */
   growMps: number;
+  /** ...but never longer than this (ms): the Lobby's leaf bounds reach ~180 m, which took 24 s at 28 m/s. */
+  maxGrowMs: number;
   /** The dots stay this far (metres) beyond the growing full-detail edge, so no gap opens. */
   dotsLeadM: number;
   /** Brush radii and timings when frame rate forces brush loading. */
@@ -43,6 +45,7 @@ export const BRUSH_DIRECTOR_DEFAULTS: BrushDirectorOptions = {
   introMinMs: 2500,
   introMaxMs: 12000,
   growMps: 28,
+  maxGrowMs: 5000,
   dotsLeadM: 4,
   fallback: { fullM: 12, pointsM: 12, lookAheadM: 6, delayS: 4, fadeS: 3 },
   recoverWindows: 45,
@@ -88,7 +91,7 @@ export class BrushDirector {
         break;
       }
       case "expand": {
-        this.radiusM += this.opts.growMps * dt;
+        this.radiusM += this.growRate(eye) * dt;
         this.setCircle(this.radiusM);
         if (this.radiusM >= this.roomReachM(eye)) this.enterFull();
         break;
@@ -99,7 +102,7 @@ export class BrushDirector {
       case "shrink": {
         this.refreshFilter();
         const target = this.trail.params.fullM;
-        this.radiusM = Math.max(target, this.radiusM - this.opts.growMps * 1.5 * dt);
+        this.radiusM = Math.max(target, this.radiusM - this.growRate(eye) * 1.5 * dt);
         this.setCircle(this.radiusM);
         if (this.radiusM <= target) this.enterBrush();
         break;
@@ -167,6 +170,11 @@ export class BrushDirector {
     // Keep stock selection + filter and the reveal on every level; the strokes now use the fallback radii.
     this.trail.override = null;
     this.setPhase("brush");
+  }
+
+  /** Metres per second: growMps, faster in big rooms so a sweep stays within maxGrowMs. */
+  private growRate(eye: THREE.Vector3): number {
+    return Math.max(this.opts.growMps, this.roomReachM(eye) / (this.opts.maxGrowMs / 1000));
   }
 
   private setCircle(fullM: number, lead = this.opts.dotsLeadM): void {
