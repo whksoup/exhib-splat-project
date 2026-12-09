@@ -143,6 +143,8 @@ export interface ViewerConfig {
   walkBench?: boolean;
   /** Turn the bench route by this many degrees from the spawn heading (positive = left). */
   walkBenchYaw?: number;
+  /** Length of the bench route's walk legs in metres (default 8). */
+  walkBenchM?: number;
   /** Show the tier / governor readout (?tierHud=1). */
   tierHud?: boolean;
 }
@@ -353,6 +355,7 @@ export async function loadConfig(search = window.location.search, base?: ViewerC
     ...((num(q.get("motionScale")) ?? file.motionScale ?? 0) > 0 && { motionScale: Math.min(1, (num(q.get("motionScale")) ?? file.motionScale)!) }),
     walkBench: bool(q.get("walkBench")) ?? file.walkBench ?? false,
     ...((bool(q.get("idleRender")) ?? file.idleRender) !== undefined && { idleRender: (bool(q.get("idleRender")) ?? file.idleRender)! }),
+    ...((num(q.get("walkBenchM")) ?? file.walkBenchM ?? 0) > 0 && { walkBenchM: (num(q.get("walkBenchM")) ?? file.walkBenchM)! }),
     ...((num(q.get("walkBenchYaw")) ?? file.walkBenchYaw) !== undefined && { walkBenchYaw: (num(q.get("walkBenchYaw")) ?? file.walkBenchYaw)! }),
     ...((num(q.get("tierTargetMs")) ?? 0) > 0 && { tierTargetMs: num(q.get("tierTargetMs")) }),
   };

@@ -63,5 +63,6 @@
     "build": "tess",
     "minBuildMs": 1500
   },
-  "walkBenchYaw": 180
+  "walkBenchYaw": -90,
+  "walkBenchM": 5.5
 }

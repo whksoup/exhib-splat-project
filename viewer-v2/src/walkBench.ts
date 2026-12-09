@@ -57,13 +57,15 @@ export function attachWalkBench(
   const perLeg = new Map<string, number[]>();
   let origin: { x: number; y: number; z: number; yaw: number } | null = null;
 
+  // ?walkBenchM= / config walkBenchM: length of the walk legs (default 8 m; the Lab has about 7 m of floor).
+  const k = (viewer.config.walkBenchM ?? 8) / 8;
   const pose = (l: Leg) => {
     const o = origin!;
     const h = THREE.MathUtils.degToRad(o.yaw);
     // forward = (-sin yaw, -cos yaw), right = (cos yaw, -sin yaw); feet move in metres / mpu.
     const u = 1 / (viewer.config.navigation.metresPerUnit ?? 1);
-    const x = o.x + (-Math.sin(h) * l.f + Math.cos(h) * l.r) * u;
-    const z = o.z + (-Math.cos(h) * l.f - Math.sin(h) * l.r) * u;
+    const x = o.x + (-Math.sin(h) * l.f + Math.cos(h) * l.r) * u * k;
+    const z = o.z + (-Math.cos(h) * l.f - Math.sin(h) * l.r) * u * k;
     return { position: [x, o.y, z] as [number, number, number], yaw: o.yaw + l.yaw, pitch: 0 };
   };
 
