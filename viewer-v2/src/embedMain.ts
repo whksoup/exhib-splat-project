@@ -167,7 +167,7 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
         ctl.dots = dots;
         if (radial) {
           // Radial trail: full detail around the visitor, mid-level points in a wider ring, fading behind.
-          const pointsStream = v.gsl!.addStream(entry.spec.url, v.camera, (msg) => v.errors.push(msg));
+          const pointsStream = holdSelection(v.gsl!.addStream(entry.spec.url, v.camera, (msg) => v.errors.push(msg)));
           v.root.add(pointsStream.group);
           void Promise.all([import("./fineDensity"), import("./fineTrail"), fine.whenReady]).then(([{ LevelLayer }, { TrailBuild }]) => {
             const trail = new TrailBuild(
@@ -206,8 +206,8 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
         }
         if (density) {
           // Sparse to dense from the capture's own levels: coarse and mid streams revealed behind one front.
-          const coarseStream = v.gsl!.addStream(entry.spec.url, v.camera, (msg) => v.errors.push(msg));
-          const midStream = v.gsl!.addStream(entry.spec.url, v.camera, (msg) => v.errors.push(msg));
+          const coarseStream = holdSelection(v.gsl!.addStream(entry.spec.url, v.camera, (msg) => v.errors.push(msg)));
+          const midStream = holdSelection(v.gsl!.addStream(entry.spec.url, v.camera, (msg) => v.errors.push(msg)));
           v.root.add(coarseStream.group, midStream.group);
           void import("./fineDensity").then(({ DensityBuild, LevelLayer }) => {
             const build = new DensityBuild(
@@ -490,4 +490,15 @@ function trailControls(ctl: {
     { kind: "range", label: "Point cloud opacity", min: 0, max: 1, step: 0.05, get: () => ctl.dots?.dotOpacity ?? 0, set: (v) => ctl.dots && (ctl.dots.dotOpacity = v) },
     { kind: "toggle", label: "Floor point grid", get: () => ctl.grid?.visible ?? false, set: (v) => ctl.grid && (ctl.grid.visible = v) },
   ];
+}
+
+/**
+ * A helper stream whose layer (LevelLayer) installs itself only after the fine stream is ready, which over a
+ * real network can take seconds. Until then GSL would select on its own: it downloads chunks nobody shows, and
+ * its stored [leaf, ordinal] pairs then point past the layer's one-level lists, so every frame throws in
+ * selectRegions. Select nothing until the layer takes over.
+ */
+function holdSelection<T>(stream: T): T {
+  (stream as unknown as { loader: { selectLod(request: unknown): Promise<Uint32Array> } }).loader.selectLod = async () => new Uint32Array(0);
+  return stream;
 }

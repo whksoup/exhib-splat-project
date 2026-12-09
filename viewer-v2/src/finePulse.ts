@@ -341,6 +341,8 @@ export class RegionPulse {
 interface DotsInternals {
   loader: { selectLod(request: unknown): Promise<Uint32Array> };
   lastRequestedKey: string;
+  /** GSL's last accepted [leaf, ordinal] pairs, re-resolved against lodLeaves every frame. */
+  selection: Uint32Array;
   lodLeaves: Map<number, { id: number; lods: object[] }>;
   manifest?: { leafOffsets: Uint32Array; lods: Float64Array };
   chunks: { batch?: object }[];
@@ -377,6 +379,9 @@ export class DotsLayer {
         }
         this.internals.lodLeaves.set(id, { id, lods: coarse ? [coarse] : [] });
       }
+      // Any selection GSL accepted before this layer took over indexes the old lists: drop it.
+      this.internals.selection = new Uint32Array(0);
+      this.internals.lastRequestedKey = "";
       this.ready = true;
     });
   }

@@ -49,6 +49,8 @@ interface Range {
 interface LayerInternals {
   loader: { selectLod(request: unknown): Promise<Uint32Array> };
   lastRequestedKey: string;
+  /** GSL's last accepted [leaf, ordinal] pairs, re-resolved against lodLeaves every frame. */
+  selection: Uint32Array;
   lodLeaves: Map<number, { id: number; lods: Range[] }>;
   manifest?: { leafOffsets: Uint32Array; lods: Float64Array };
   chunks: { batch?: THREE.Object3D & { edits: SplatEdit[] | null; updateVersion(o?: { sort?: boolean }): void } }[];
@@ -84,6 +86,9 @@ export class LevelLayer {
         if (pick) this.ranges.set(id, pick);
         this.internals.lodLeaves.set(id, { id, lods: pick ? [pick] : [] });
       }
+      // Any selection GSL accepted before this layer took over indexes the old lists: drop it.
+      this.internals.selection = new Uint32Array(0);
+      this.internals.lastRequestedKey = "";
       this.ready = true;
     });
   }
