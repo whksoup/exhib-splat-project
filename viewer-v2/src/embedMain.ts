@@ -30,6 +30,16 @@ import { Viewer } from "./viewer";
 export function embeddedFailure(reason: FailureReason, message: string): void {
   console.warn(`[embed] ${reason}: ${message}`);
   tellParent({ type: FAILED_MESSAGE, reason, message });
+  // Opened directly (testing, not inside the exhibition): say why the page is blank.
+  if (window.parent === window) {
+    const note = document.createElement("div");
+    note.style.cssText = "position:fixed;inset:0;display:grid;place-items:center;color:#dde;font:15px/1.5 system-ui;padding:24px;text-align:center";
+    note.textContent =
+      reason === "no-webgpu" && !window.isSecureContext
+        ? "WebGPU needs a secure page. Open this over https or localhost, or add this address under chrome://flags/#unsafely-treat-insecure-origin-as-secure and relaunch Chrome."
+        : `The walk could not start (${reason}): ${message}`;
+    document.body.appendChild(note);
+  }
 }
 
 /** What the walk needs from a renderer. The walk drives `camera`; the host draws the splat from it. */
@@ -178,7 +188,7 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
             v.onFrame.unshift(({ now }) => trail.update(v.camera.position, v.camera.getWorldDirection(look), now));
             if (brushIntro)
               void import("./brushDirector").then(({ BrushDirector }) => {
-                const director = new BrushDirector(fine, trail, dots, mask, config.navigation.metresPerUnit ?? 1);
+                const director = new BrushDirector(fine, trail, dots, mask, config.navigation.metresPerUnit ?? 1, [dotsStream.group, pointsStream.group]);
                 brush.director = director;
                 // The dark blue void belongs to the brush; the full room keeps the viewer's own clear colour.
                 const voidBg = v.scene.background;

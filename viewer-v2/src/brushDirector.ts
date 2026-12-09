@@ -9,8 +9,11 @@
  *            grows out over the whole room, so the space visibly spreads from the visitor.
  *   full     Brush off: no reveals, no dots, stock GSL streaming. The tier governor is armed here.
  *   shrink   The governor ran out of cuts (budget at its floor, resolution at its minimum, still
- *            over target): the circle shrinks from the room to the brush, dots come back outside.
- *   brush    Brush loading with lighter radii: full detail near the visitor only.
+ *            over target): the circle shrinks from the room to the fallback radius.
+ *   brush    Near-only: GSL still picks the levels under the budget, but only leaves within the
+ *            brush (and its fading strokes) are kept; outside is the void and the floor's dots.
+ *            No dots stream and no points layer: the 9 Dec check showed the intro's brush (all L0
+ *            inside, L1 points, L2 dots) drawing 6.1M splats where the full room drew 1.8M.
  *
  * From brush, long headroom (governor idle windows) grows back to full.
  */
@@ -39,9 +42,9 @@ export interface BrushDirectorOptions {
 export const BRUSH_DIRECTOR_DEFAULTS: BrushDirectorOptions = {
   introMinMs: 2500,
   introMaxMs: 12000,
-  growMps: 20,
+  growMps: 28,
   dotsLeadM: 4,
-  fallback: { fullM: 6, pointsM: 14, lookAheadM: 6, delayS: 4, fadeS: 3 },
+  fallback: { fullM: 12, pointsM: 12, lookAheadM: 6, delayS: 4, fadeS: 3 },
   recoverWindows: 45,
 };
 
@@ -64,6 +67,8 @@ export class BrushDirector {
     private readonly dots: { enabled: boolean } | null,
     private readonly mask: CoverageMask | null,
     private readonly metresPerUnit: number,
+    /** The dots and points streams' groups: hidden outside the intro, so GSL gives their budget back. */
+    private readonly brushGroups: THREE.Object3D[] = [],
     opts: Partial<BrushDirectorOptions> = {},
   ) {
     this.opts = { ...BRUSH_DIRECTOR_DEFAULTS, ...opts, fallback: { ...BRUSH_DIRECTOR_DEFAULTS.fallback, ...opts.fallback } };
@@ -88,7 +93,11 @@ export class BrushDirector {
         if (this.radiusM >= this.roomReachM(eye)) this.enterFull();
         break;
       }
+      case "brush":
+        this.refreshFilter();
+        break;
       case "shrink": {
+        this.refreshFilter();
         const target = this.trail.params.fullM;
         this.radiusM = Math.max(target, this.radiusM - this.opts.growMps * 1.5 * dt);
         this.setCircle(this.radiusM);
@@ -105,11 +114,25 @@ export class BrushDirector {
     if (this.phase !== "full") return;
     Object.assign(this.trail.params, this.opts.fallback);
     this.trail.revealBatches = () => this.fine.allBatches();
+    this.trail.pointsOff = true;
     this.trail.setOff(false, this.mask, []);
-    if (this.dots) this.dots.enabled = true;
+    // Stock selection stays on, filtered to the leaves the brush covers.
+    this.fine.stockFilter = () => this.near;
     this.radiusM = this.roomReachM(eye);
-    this.setCircle(this.radiusM);
+    this.setCircle(this.radiusM, 0);
     this.setPhase("shrink");
+  }
+
+  private near = new Set<number>();
+  private nearKey = "";
+
+  private refreshFilter(): void {
+    const ids = this.trail.wantedFull();
+    const key = ids.join(",");
+    if (key === this.nearKey) return;
+    this.nearKey = key;
+    this.near = new Set(ids);
+    this.fine.refreshStock();
   }
 
   /** Governor: long headroom while brush loading. */
@@ -119,6 +142,9 @@ export class BrushDirector {
   }
 
   private startExpand(): void {
+    this.fine.stockFilter = null;
+    this.fine.refreshStock();
+    this.trail.pointsOff = false;
     this.fine.setStock(true);
     this.trail.revealBatches = () => this.fine.allBatches();
     this.radiusM = this.trail.params.fullM;
@@ -130,6 +156,7 @@ export class BrushDirector {
     this.trail.override = null;
     this.trail.setOff(true, this.mask, this.fine.allBatches());
     if (this.dots) this.dots.enabled = false;
+    for (const g of this.brushGroups) g.visible = false;
     // The intro's radii come back if the brush is needed later with other params reset.
     Object.assign(this.trail.params, this.introParams);
     this.setPhase("full");
@@ -137,14 +164,13 @@ export class BrushDirector {
   }
 
   private enterBrush(): void {
+    // Keep stock selection + filter and the reveal on every level; the strokes now use the fallback radii.
     this.trail.override = null;
-    this.trail.revealBatches = null;
-    this.fine.setStock(false);
     this.setPhase("brush");
   }
 
-  private setCircle(fullM: number): void {
-    this.trail.override = { fullM, pointsM: fullM + this.opts.dotsLeadM };
+  private setCircle(fullM: number, lead = this.opts.dotsLeadM): void {
+    this.trail.override = { fullM, pointsM: fullM + lead };
   }
 
   /** Metres from the visitor to the farthest corner of the room on the floor plane, plus the soft edge. */

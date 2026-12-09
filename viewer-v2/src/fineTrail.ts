@@ -100,6 +100,8 @@ export class TrailBuild {
   revealBatches: (() => object[]) | null = null;
   /** Full-room mode: no reveals anywhere, the floor solid, nothing selected by the brush. */
   off = false;
+  /** No mid-level points (brush fallback: GSL's own levels inside the circle, void outside). */
+  pointsOff = false;
 
   constructor(
     private readonly leaves: () => { id: number; box: THREE.Box3 }[],
@@ -160,7 +162,8 @@ export class TrailBuild {
     this.points.scale = P.pointScale;
     this.points.internals.fadeDurationMs = P.fadeInMs;
     this.fineFade?.(P.fadeInMs);
-    if (!this.override) this.points.select(this.wanted((c) => c.points + (c.current ? P.lookAheadM * u : 0)));
+    if (this.pointsOff) this.points.select([]);
+    else if (!this.override) this.points.select(this.wanted((c) => c.points + (c.current ? P.lookAheadM * u : 0)));
 
     // Reveals.
     for (const b of (this.revealBatches ?? this.l0Batches)()) this.setEdits(b as Batch, this.fullSdfs, []);

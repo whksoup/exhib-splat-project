@@ -124,6 +124,8 @@ interface LeafInfo {
   coarse?: Range;
   fineFile: number;
   fineCount: number;
+  /** Every level in manifest order, the same Range objects as fine / coarse (stock mode's lists: GSL compares ranges by identity). */
+  all: Range[];
   /** Hysteresis state: inside the fine radius. */
   inside: boolean;
   distM: number;
@@ -143,6 +145,8 @@ interface SchedulerInternals {
   chunks: { data?: { alive: boolean }; controller?: AbortController; batch?: object }[];
   fadeDurationMs: number;
   leaves: Map<number, { current?: { range: { level: number; file: number }; opacity: number } }>;
+  /** The last selection GSL resolved ([leaf, ordinal] pairs, re-resolved every frame against lodLeaves). */
+  selection: Uint32Array;
 }
 
 export interface ChunkRequest {
@@ -212,7 +216,16 @@ export class FineStream {
     // Until the leaf bounds are in, select nothing (the far room stays on the scene meshes).
     const loader = this.internals.loader;
     const stockSelect = loader.selectLod.bind(loader);
-    loader.selectLod = async (request) => (this.stock ? stockSelect(request) : this.selection);
+    loader.selectLod = async (request) => {
+      if (!this.stock) return this.selection;
+      const picked = await stockSelect(request);
+      const keep = this.stockFilter?.();
+      if (!keep) return picked;
+      // Near-only stock mode (brush fallback): GSL's own levels, but only for the leaves the brush covers.
+      const out: number[] = [];
+      for (let i = 0; i + 1 < picked.length; i += 2) if (keep.has(picked[i])) out.push(picked[i], picked[i + 1]);
+      return Uint32Array.from(out);
+    };
     const load = loader.load.bind(loader);
     loader.load = async (url, count, signal) => {
       const file = this.internals.manifest?.urls.indexOf(url) ?? -1;
@@ -269,6 +282,7 @@ export class FineStream {
         ...(coarse && coarse !== fine && { coarse }),
         fineFile: fine.file,
         fineCount: fine.count,
+        all: ranges,
         inside: false,
         distM: Infinity,
       };
@@ -283,7 +297,6 @@ export class FineStream {
       this.pulse.shimmer = this.opts.preset === "triangles";
       this.internals.fadeDurationMs = 150 / this.opts.animSpeed;
     }
-    for (const [id, entry] of this.internals.lodLeaves) this.stockLods.set(id, entry.lods);
     this.setLodLists();
     if (this.mask) {
       const b = new THREE.Box3();
@@ -320,16 +333,34 @@ export class FineStream {
    * opening brush reveal, and leaves it when frame rate can't hold.
    */
   stock = false;
-  private readonly stockLods = new Map<number, Range[]>();
+  /** Stock mode: keep only these leaves of GSL's selection (null = all). Call refreshStock() when the set changes. */
+  stockFilter: (() => Set<number>) | null = null;
 
   setStock(on: boolean): void {
     if (this.stock === on) return;
     this.stock = on;
     if (this.ready) {
-      if (on) for (const [id, lods] of this.stockLods) this.internals.lodLeaves.set(id, { id, lods });
+      const before = new Map([...this.internals.lodLeaves].map(([id, e]) => [id, e.lods]));
+      // Stock: every level, so GSL's ordinals resolve. GSL fills lodLeaves lazily, so build from our own ranges.
+      if (on) for (const leaf of this.leaves) this.internals.lodLeaves.set(leaf.id, { id: leaf.id, lods: leaf.all });
       else this.setLodLists();
+      // GSL re-resolves its last selection against these lists every frame: remap its ordinals to the same
+      // ranges in the new lists (dropping any the new lists lack), so drawn leaves stay drawn and nothing throws.
+      const old = this.internals.selection;
+      const out: number[] = [];
+      for (let i = 0; i + 1 < old.length; i += 2) {
+        const range = before.get(old[i])?.[old[i + 1]];
+        const ord = range ? (this.internals.lodLeaves.get(old[i])?.lods.indexOf(range) ?? -1) : -1;
+        if (ord >= 0) out.push(old[i], ord);
+      }
+      this.internals.selection = Uint32Array.from(out);
     }
     this.selectionKey = "";
+    this.internals.lastRequestedKey = "";
+  }
+
+  /** Stock mode: ask GSL to select again (the filter changed). */
+  refreshStock(): void {
     this.internals.lastRequestedKey = "";
   }
 
