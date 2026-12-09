@@ -32,12 +32,19 @@ export interface Tier {
   startScale: number;
   /** Frame-time target in ms (p90 over a window). */
   targetMs: number;
+  /**
+   * Splat footprint: GSL draws each Gaussian out to this many standard deviations (default sqrt(8)).
+   * Smaller = fewer fragments per splat, which is what costs on tile GPUs (Apple M1) with heavy overdraw.
+   */
+  maxStdDev: number;
+  /** Fragments fainter than this alpha are skipped (GSL default 0.5/255). */
+  minAlpha: number;
 }
 
 export const TIERS: Record<TierId, Tier> = {
-  high: { id: "high", maxBudget: null, minBudget: 4_000_000, maxPixelRatio: 2, minScale: 0.75, startScale: 1, targetMs: 17.5 },
-  mid: { id: "mid", maxBudget: 5_000_000, minBudget: 2_000_000, maxPixelRatio: 1, minScale: 0.7, startScale: 1, targetMs: 22 },
-  low: { id: "low", maxBudget: 3_000_000, minBudget: 1_500_000, maxPixelRatio: 1, minScale: 0.6, startScale: 0.75, targetMs: 25 },
+  high: { id: "high", maxBudget: null, minBudget: 4_000_000, maxPixelRatio: 2, minScale: 0.75, startScale: 1, targetMs: 17.5, maxStdDev: Math.sqrt(8), minAlpha: 0.5 / 255 },
+  mid: { id: "mid", maxBudget: 5_000_000, minBudget: 2_000_000, maxPixelRatio: 1, minScale: 0.7, startScale: 1, targetMs: 22, maxStdDev: Math.sqrt(6), minAlpha: 1 / 255 },
+  low: { id: "low", maxBudget: 3_000_000, minBudget: 1_500_000, maxPixelRatio: 1, minScale: 0.6, startScale: 0.75, targetMs: 25, maxStdDev: Math.sqrt(5), minAlpha: 2 / 255 },
 };
 
 export function isTierId(v: unknown): v is TierId {
@@ -121,6 +128,10 @@ export class FrameGovernor {
   private pending: { from: number; drawnBefore: number } | null = null;
   /** Lowest budget worth using (raised when a step down hit a cliff or did nothing). */
   floor: number;
+  /** Consecutive windows over target with nothing left to cut (budget at floor, scale at minimum). */
+  exhaustedWindows = 0;
+  /** Consecutive windows under half the target. */
+  idleWindows = 0;
   state: GovernorState;
   readonly maxBudget: number;
   history: { at: number; p90: number; drawn: number; step?: GovernorStep }[] = [];
@@ -161,8 +172,14 @@ export class FrameGovernor {
       const t = this.tier.targetMs;
       this.over = p > t * OVER ? this.over + 1 : 0;
       this.under = p < t * HEADROOM ? this.under + 1 : 0;
-      if (this.over >= DOWN_WINDOWS) step = this.down(p);
-      else if (this.under >= UP_WINDOWS) step = this.up(p);
+      this.idleWindows = p < t * 0.5 ? this.idleWindows + 1 : 0;
+      if (this.over >= DOWN_WINDOWS) {
+        step = this.down(p);
+        this.exhaustedWindows = step ? 0 : this.exhaustedWindows + 1;
+      } else {
+        if (p <= t * OVER) this.exhaustedWindows = 0;
+        if (this.under >= UP_WINDOWS) step = this.up(p);
+      }
     }
     if (step) {
       this.over = this.under = 0;
@@ -218,6 +235,12 @@ export class FrameGovernor {
     }
     return null;
   }
+}
+
+/** Start over after the scene changed under the governor (e.g. a switch to brush loading). */
+export function resetGovernor(g: FrameGovernor): void {
+  g.exhaustedWindows = 0;
+  g.idleWindows = 0;
 }
 
 const round2 = (v: number) => Math.round(v * 100) / 100;

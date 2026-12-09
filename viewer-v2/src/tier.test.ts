@@ -80,3 +80,16 @@ describe("FrameGovernor", () => {
     expect(run(g, 0, 30, 20)).toHaveLength(0);
   });
 });
+
+describe("FrameGovernor exhaustion", () => {
+  it("counts windows over target once nothing is left to cut", () => {
+    const g = new FrameGovernor(TIERS.low, 16_300_000);
+    for (let t = 0; t < 120_000; t += 60) g.sample(t, 60, g.state.budget);
+    expect(g.exhaustedWindows).toBeGreaterThan(3);
+  });
+  it("counts idle windows", () => {
+    const g = new FrameGovernor(TIERS.mid, 5_000_000);
+    for (let t = 0; t < 20_000; t += 5) g.sample(t, 5, 1_000_000);
+    expect(g.idleWindows).toBeGreaterThan(3);
+  });
+});

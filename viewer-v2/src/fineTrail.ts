@@ -90,6 +90,16 @@ export class TrailBuild {
   private lastMask = 0;
   /** Set by the host: apply the fade-in to the full-detail stream. */
   fineFade?: (ms: number) => void;
+  /**
+   * Brush director (brushDirector.ts): radii (metres) for the visitor's own circle in place of
+   * fullM / pointsM, while the space grows out to the whole room or shrinks back to the brush.
+   * While set, the points layer keeps its selection (a growing circle would request L1 everywhere).
+   */
+  override: { fullM: number; pointsM: number } | null = null;
+  /** Reveal full detail on these batches instead of the L0 ones (the fine stream in stock mode draws every level). */
+  revealBatches: (() => object[]) | null = null;
+  /** Full-room mode: no reveals anywhere, the floor solid, nothing selected by the brush. */
+  off = false;
 
   constructor(
     private readonly leaves: () => { id: number; box: THREE.Box3 }[],
@@ -111,6 +121,7 @@ export class TrailBuild {
 
   /** Every frame, before the fine stream selects. */
   update(eye: THREE.Vector3, dir: THREE.Vector3, now: number): void {
+    if (this.off) return;
     const P = this.params;
     const u = 1 / this.metresPerUnit;
     // The brush centre, a little ahead of the visitor.
@@ -134,8 +145,9 @@ export class TrailBuild {
       const x = THREE.MathUtils.clamp((age - P.delayS) / Math.max(1e-3, P.fadeS), 0, 1);
       return 1 - x * x * (3 - 2 * x);
     };
+    const own = this.override ?? P;
     this.circles = [
-      { x: p.x, z: p.z, full: P.fullM * u, points: P.pointsM * u, current: true },
+      { x: p.x, z: p.z, full: own.fullM * u, points: own.pointsM * u, current: true },
       ...this.samples.map((s) => ({ x: s.x, z: s.z, full: P.fullM * u * k(s), points: P.pointsM * u * k(s), current: false })),
     ].filter((c) => c.points > 1e-3);
 
@@ -148,12 +160,28 @@ export class TrailBuild {
     this.points.scale = P.pointScale;
     this.points.internals.fadeDurationMs = P.fadeInMs;
     this.fineFade?.(P.fadeInMs);
-    this.points.select(this.wanted((c) => c.points + (c.current ? P.lookAheadM * u : 0)));
+    if (!this.override) this.points.select(this.wanted((c) => c.points + (c.current ? P.lookAheadM * u : 0)));
 
     // Reveals.
-    for (const b of this.l0Batches()) this.setEdits(b as Batch, this.fullSdfs, []);
+    for (const b of (this.revealBatches ?? this.l0Batches)()) this.setEdits(b as Batch, this.fullSdfs, []);
     for (const b of this.points.batches()) this.setEdits(b, this.pointsSdfs, this.fullSdfs);
     if (this.dots) for (const c of this.dots.internals.chunks) if (c.batch) this.setEdits(c.batch, null, this.pointsSdfs);
+  }
+
+  /** Full-room mode on: clear every reveal (all drawn), release the points, paint the floor solid. */
+  setOff(on: boolean, mask: CoverageMask | null, fineBatches: object[]): void {
+    this.off = on;
+    if (!on) return;
+    for (const b of fineBatches) (b as Batch).edits = null;
+    for (const b of this.points.batches()) b.edits = null;
+    this.points.select([]);
+    for (const s of [...this.fullPool, ...this.pointsPool]) s.visible = false;
+    this.circles = [];
+    if (mask) {
+      const data = (mask.texture.image as { data: Uint8Array }).data;
+      for (let i = 0; i < data.length; i += 4) (data[i] = 255), (data[i + 1] = 0), (data[i + 2] = 255);
+      mask.texture.needsUpdate = true;
+    }
   }
 
   /** L0 leaves for the fine stream: within a full circle (plus look-ahead on the visitor's), nearest first. */
@@ -176,6 +204,7 @@ export class TrailBuild {
    * (max over circles). The floor shader dissolves between solid, dense dots and sparse dots on these.
    */
   paintMask(mask: CoverageMask): void {
+    if (this.off) return;
     const now = performance.now();
     if (now - this.lastMask < 50) return;
     this.lastMask = now;

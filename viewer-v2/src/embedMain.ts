@@ -82,7 +82,21 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
   }
   const nav = attachNavigation(viewer, ui);
   // Desktop GPU tier + frame-time governor (?tier=auto|high|mid|low; off unless set).
-  const tier = attachTier(viewer, config);
+  // With the brush intro (fine.intro), the governor waits for the full room, and hands over to brush loading
+  // when it runs out of cuts (src/brushDirector.ts).
+  const brush: { director?: import("./brushDirector").BrushDirector } = {};
+  const brushIntro = config.fine?.preset === "radial" && config.fine.intro === true;
+  const tier = attachTier(
+    viewer,
+    config,
+    brushIntro
+      ? {
+          armed: () => brush.director?.phase === "full",
+          onExhausted: () => brush.director?.fallBack(viewer.camera.position),
+          onIdle: () => brush.director?.recover(),
+        }
+      : {},
+  );
   // Fine-chunk streaming pilot: take over LoD selection of the SOG stream before it first selects.
   if (config.fine && viewer.gsl) {
     // The radial trail preset drives the fine stream's selection itself (fineTrail.ts): no regions, no treatments.
@@ -162,6 +176,17 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
             trail.fineFade = (ms) => ((fine as unknown as { internals: { fadeDurationMs: number } }).internals.fadeDurationMs = ms);
             const look = new THREE.Vector3();
             v.onFrame.unshift(({ now }) => trail.update(v.camera.position, v.camera.getWorldDirection(look), now));
+            if (brushIntro)
+              void import("./brushDirector").then(({ BrushDirector }) => {
+                const director = new BrushDirector(fine, trail, dots, mask, config.navigation.metresPerUnit ?? 1);
+                brush.director = director;
+                // The dark blue void belongs to the brush; the full room keeps the viewer's own clear colour.
+                const voidBg = v.scene.background;
+                director.onPhase = (p) => (v.scene.background = p === "full" ? null : voidBg);
+                // Before the trail, so its circle override is in place for this frame.
+                v.onFrame.unshift(({ now }) => director.update(v.camera.position, now));
+                (window as unknown as { brushDirector: unknown }).brushDirector = director;
+              });
           });
         }
         if (density) {

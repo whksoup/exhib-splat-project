@@ -76,6 +76,11 @@ export interface FineStreamOptions {
   pointScale?: number;
   /** Show the leaf boxes coloured by state. */
   boxes?: boolean;
+  /**
+   * Preset "radial" only: the brush opens the walk, then the full room takes over (stock streaming
+   * under the tier budget), and brush loading returns only when frame rate can't hold (brushDirector.ts).
+   */
+  intro?: boolean;
 }
 
 const DEFAULTS: Required<FineStreamOptions> = {
@@ -98,6 +103,7 @@ const DEFAULTS: Required<FineStreamOptions> = {
   pointScale: 0.15,
   maxSplats: 8_000_000,
   boxes: false,
+  intro: false,
 };
 
 /** GSL's SogLodRange; GSL compares these by identity, so each leaf keeps one object per level. */
@@ -205,7 +211,8 @@ export class FineStream {
 
     // Until the leaf bounds are in, select nothing (the far room stays on the scene meshes).
     const loader = this.internals.loader;
-    loader.selectLod = async () => this.selection;
+    const stockSelect = loader.selectLod.bind(loader);
+    loader.selectLod = async (request) => (this.stock ? stockSelect(request) : this.selection);
     const load = loader.load.bind(loader);
     loader.load = async (url, count, signal) => {
       const file = this.internals.manifest?.urls.indexOf(url) ?? -1;
@@ -276,6 +283,7 @@ export class FineStream {
       this.pulse.shimmer = this.opts.preset === "triangles";
       this.internals.fadeDurationMs = 150 / this.opts.animSpeed;
     }
+    for (const [id, entry] of this.internals.lodLeaves) this.stockLods.set(id, entry.lods);
     this.setLodLists();
     if (this.mask) {
       const b = new THREE.Box3();
@@ -304,6 +312,32 @@ export class FineStream {
       // The triangle layer sets pulse.coupled each frame while it is enabled.
       if (!on) this.pulse.coupled = null;
     }
+  }
+
+  /**
+   * Stock mode: hand selection back to GSL (distance bands under the viewer's budget, every level),
+   * as if this pilot weren't installed. The brush director (brushDirector.ts) uses it after the
+   * opening brush reveal, and leaves it when frame rate can't hold.
+   */
+  stock = false;
+  private readonly stockLods = new Map<number, Range[]>();
+
+  setStock(on: boolean): void {
+    if (this.stock === on) return;
+    this.stock = on;
+    if (this.ready) {
+      if (on) for (const [id, lods] of this.stockLods) this.internals.lodLeaves.set(id, { id, lods });
+      else this.setLodLists();
+    }
+    this.selectionKey = "";
+    this.internals.lastRequestedKey = "";
+  }
+
+  /** Every batch the stream holds (any level): reveals in stock mode cover them all. */
+  allBatches(): object[] {
+    const out: object[] = [];
+    this.internals.chunks.forEach((c) => c.batch && out.push(c.batch));
+    return out;
   }
 
   /** Another controller (fineTrail.ts) picks the L0 leaves instead of the radius / region logic. */
@@ -361,6 +395,11 @@ export class FineStream {
     camera.getWorldPosition(this.camPos);
     this.stream.group.worldToLocal(this.camPos);
     camera.getWorldDirection(this.camDir);
+    if (this.stock) {
+      // GSL selects; only the floor paint (maskHook) still follows the brush.
+      this.updateMask();
+      return;
+    }
     if (now - this.lastTick >= 50) {
       this.lastTick = now;
       this.select(now);

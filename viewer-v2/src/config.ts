@@ -306,6 +306,7 @@ export async function loadConfig(search = window.location.search, base?: ViewerC
           ...(["density", "triangles", "radial"].includes(q.get("finePreset") ?? "") && { preset: q.get("finePreset") as "density" | "triangles" | "radial" }),
           ...((q.get("fineBuild") === "tess" || q.get("fineBuild") === "none") && { build: q.get("fineBuild") as "tess" | "none" }),
           ...(num(q.get("fineMinBuildMs")) !== undefined && { minBuildMs: num(q.get("fineMinBuildMs")) }),
+          ...(bool(q.get("brushIntro")) !== undefined && { intro: bool(q.get("brushIntro")) }),
           ...(num(q.get("finePrefetch")) !== undefined && { prefetchM: Math.max(0, num(q.get("finePrefetch"))!) }),
           ...(["cloud", "grid", "coarse"].includes(q.get("fineVoid") ?? "") && { void: q.get("fineVoid") as "cloud" | "grid" | "coarse" }),
         };

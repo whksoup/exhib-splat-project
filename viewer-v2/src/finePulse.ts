@@ -385,11 +385,15 @@ export class DotsLayer {
     this.internals.fadeDurationMs = 350 / s;
   }
 
+  /** Off: select nothing, so GSL releases the dots (brush director's full-room mode). */
+  enabled = true;
+
   update(): void {
     const pulse = this.pulse();
     if (!this.ready || !pulse) return;
     const sel: number[] = [];
-    for (let id = 0; id < this.leafCount; id++) if (!pulse.revealed.has(id) && this.internals.lodLeaves.get(id)!.lods.length) sel.push(id, 0);
+    if (this.enabled)
+      for (let id = 0; id < this.leafCount; id++) if (!pulse.revealed.has(id) && this.internals.lodLeaves.get(id)!.lods.length) sel.push(id, 0);
     const key = sel.join(",");
     if (key !== this.key) {
       this.key = key;
