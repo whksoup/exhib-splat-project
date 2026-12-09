@@ -3,7 +3,8 @@
  *
  * Waits for the room to settle (brush full phase, or 15 s), then walks a fixed route from the spawn:
  * forward, a quick turn, back, a slow look round, standing still. It samples every frame and shows
- * one summary line with a Copy button, to paste back into the thread.
+ * one summary line with a Copy button, to paste back into the thread. The route ignores collision
+ * (nav.moveTo), so each config points it along open floor with walkBenchYaw.
  */
 import * as THREE from "three";
 import type { Navigation } from "./nav";
@@ -106,7 +107,8 @@ export function attachWalkBench(
         phase = "walk";
         walkStart = now;
         const p = nav.getPose();
-        origin = { x: p.position[0], y: p.position[1], z: p.position[2], yaw: p.yaw ?? 0 };
+        // ?walkBenchYaw= / config walkBenchYaw turns the route away from obstacles (Lobby: the map stand is ahead of the spawn).
+        origin = { x: p.position[0], y: p.position[1], z: p.position[2], yaw: (p.yaw ?? 0) + (viewer.config.walkBenchYaw ?? 0) };
         box.textContent = "Walk bench: walking (about 26 s)… keep the window in front.";
         next();
       }

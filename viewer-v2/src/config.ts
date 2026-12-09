@@ -139,6 +139,8 @@ export interface ViewerConfig {
   motionScale?: number;
   /** Scripted walk with a one-line result to paste back (?walkBench=1, src/walkBench.ts). */
   walkBench?: boolean;
+  /** Turn the bench route by this many degrees from the spawn heading (positive = left). */
+  walkBenchYaw?: number;
   /** Show the tier / governor readout (?tierHud=1). */
   tierHud?: boolean;
 }
@@ -348,6 +350,7 @@ export async function loadConfig(search = window.location.search, base?: ViewerC
     tierHud: bool(q.get("tierHud")) ?? file.tierHud ?? false,
     ...((num(q.get("motionScale")) ?? file.motionScale ?? 0) > 0 && { motionScale: Math.min(1, (num(q.get("motionScale")) ?? file.motionScale)!) }),
     walkBench: bool(q.get("walkBench")) ?? file.walkBench ?? false,
+    ...((num(q.get("walkBenchYaw")) ?? file.walkBenchYaw) !== undefined && { walkBenchYaw: (num(q.get("walkBenchYaw")) ?? file.walkBenchYaw)! }),
     ...((num(q.get("tierTargetMs")) ?? 0) > 0 && { tierTargetMs: num(q.get("tierTargetMs")) }),
   };
 }

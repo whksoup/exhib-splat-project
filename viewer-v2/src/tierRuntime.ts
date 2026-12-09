@@ -87,7 +87,7 @@ export function attachTier(viewer: Viewer, config: ViewerConfig, hooks: TierHook
       let delta = 0;
       for (let i = 0; i < 16; i++) delta = Math.max(delta, Math.abs(m.elements[i] - lastCam.elements[i]));
       lastCam.copy(m);
-      if (delta > 1e-5) {
+      if (delta > 1e-4) {
         stillSince = now;
         if (!moving) {
           moving = true;
@@ -172,7 +172,7 @@ export function attachTier(viewer: Viewer, config: ViewerConfig, hooks: TierHook
       hud.textContent =
         `tier ${s.tier} (${s.reason})\n` +
         `budget ${(s.budget / 1e6).toFixed(2)}M  drawn ${(viewer.activeSplats / 1e6).toFixed(2)}M\n` +
-        `px ${s.pixelRatio.toFixed(2)} (scale ${s.scale})  p90 ${last()?.toFixed(1) ?? "-"} ms / ${tier.targetMs}\n` +
+        `px ${s.pixelRatio.toFixed(2)} (scale ${s.scale}${s.moving ? ", moving" : ""})  p90 ${last()?.toFixed(1) ?? "-"} ms / ${tier.targetMs}\n` +
         `floor ${(governor.floor / 1e6).toFixed(2)}M` +
         ((window as unknown as { brushDirector?: { phase: string } }).brushDirector ? `  brush ${(window as unknown as { brushDirector: { phase: string } }).brushDirector.phase}` : "") +
         "\n" +

@@ -66,5 +66,6 @@
     "prefetchM": 8,
     "build": "tess",
     "minBuildMs": 1500
-  }
+  },
+  "walkBenchYaw": -90
 }

@@ -42,5 +42,6 @@
     "fallbackFloorY": -1.6
   },
   "tier": "auto",
-  "tierHud": true
+  "tierHud": true,
+  "walkBenchYaw": -90
 }
