@@ -135,6 +135,8 @@ export interface ViewerConfig {
   governor?: boolean;
   /** Override the tier's frame-time target in ms (testing the governor on a fast GPU: ?tierTargetMs=2). */
   tierTargetMs?: number;
+  /** Below high: stop drawing while the camera is still and nothing streams (default on; ?idleRender=0). */
+  idleRender?: boolean;
   /** Render scale while moving, overriding the tier's (?motionScale=; 1 = off). */
   motionScale?: number;
   /** Scripted walk with a one-line result to paste back (?walkBench=1, src/walkBench.ts). */
@@ -350,6 +352,7 @@ export async function loadConfig(search = window.location.search, base?: ViewerC
     tierHud: bool(q.get("tierHud")) ?? file.tierHud ?? false,
     ...((num(q.get("motionScale")) ?? file.motionScale ?? 0) > 0 && { motionScale: Math.min(1, (num(q.get("motionScale")) ?? file.motionScale)!) }),
     walkBench: bool(q.get("walkBench")) ?? file.walkBench ?? false,
+    ...((bool(q.get("idleRender")) ?? file.idleRender) !== undefined && { idleRender: (bool(q.get("idleRender")) ?? file.idleRender)! }),
     ...((num(q.get("walkBenchYaw")) ?? file.walkBenchYaw) !== undefined && { walkBenchYaw: (num(q.get("walkBenchYaw")) ?? file.walkBenchYaw)! }),
     ...((num(q.get("tierTargetMs")) ?? 0) > 0 && { tierTargetMs: num(q.get("tierTargetMs")) }),
   };

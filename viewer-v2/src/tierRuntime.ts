@@ -114,6 +114,32 @@ export function attachTier(viewer: Viewer, config: ViewerConfig, hooks: TierHook
   }
   console.info(`[tier] ${tier.id} (${forced ? "forced" : guess.reason}; GPU "${gpu}"): budget ${governor.state.budget}, px ${viewer.pixelRatio.toFixed(2)}`);
 
+  // Render on demand below high: once the camera has been still for 1 s and nothing is streaming, stop
+  // drawing (the canvas keeps the last frame), redrawing once a second in case anything animates.
+  if (tier.id !== "high" && config.idleRender !== false) {
+    let lastDrawn = 0;
+    let movedAt = 0;
+    const prev = new THREE.Matrix4();
+    const prevProj = new THREE.Matrix4();
+    let prevPx = 0;
+    viewer.skipRender = (now) => {
+      const m = viewer.camera.matrixWorld;
+      // Moving, resizing (projection) or a resolution step all need fresh frames.
+      if (!m.equals(prev) || !viewer.camera.projectionMatrix.equals(prevProj) || viewer.pixelRatio !== prevPx) {
+        prev.copy(m);
+        prevProj.copy(viewer.camera.projectionMatrix);
+        prevPx = viewer.pixelRatio;
+        movedAt = now;
+      }
+      const quiet = now - movedAt > 1000 && (viewer.gsl?.isIdle() ?? true) && (hooks.armed?.() ?? true);
+      if (!quiet || now - lastDrawn > 1000) {
+        lastDrawn = now;
+        return false;
+      }
+      return true;
+    };
+  }
+
   if (config.governor !== false) {
     const gpuTimer = viewer.gpu as { supported?: boolean; samples: { latest(): number | null } };
     // Ignore the load: first frames run 33-67 ms while the model streams in, which read as a slow GPU.
@@ -121,7 +147,7 @@ export function attachTier(viewer: Viewer, config: ViewerConfig, hooks: TierHook
     const startedAt = performance.now();
     let armed = false;
     viewer.onFrame.push(({ dtMs, now }) => {
-      if (document.hidden || dtMs <= 0) return;
+      if (document.hidden || dtMs <= 0 || viewer.renderSkipped) return;
       if (!armed) {
         const t = now - startedAt;
         armed = (hooks.armed?.() ?? true) && ((t > 3000 && !(viewer.gsl?.isFetching() ?? false)) || t > 20000);

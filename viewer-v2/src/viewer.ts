@@ -95,6 +95,13 @@ export class Viewer {
   readonly models: LoadedModel[] = [];
   readonly errors: string[] = [];
   readonly onFrame: FrameHook[] = [];
+  /**
+   * Render on demand (tierRuntime.ts, mid/low): when this returns true the frame is not drawn; the
+   * canvas keeps the last one. Keeps a MacBook Air cool on a long still look at an artwork.
+   */
+  skipRender: ((now: number) => boolean) | null = null;
+  /** True when the last frame was skipped by skipRender. */
+  renderSkipped = false;
   /** When set, the render loop draws with this camera instead of `camera` (plan mode, plan capture). */
   renderCamera: THREE.Camera | null = null;
   /** Effective pixel ratio after caps/overrides (setPixelRatio changes it: tier governor). */
@@ -571,11 +578,14 @@ export class Viewer {
     // After the hooks: they may move the camera (orbit bench), and GSL selects detail from its pose.
     this.gsl?.update(this.renderCamera ?? this.camera, now);
 
-    this.gpu.begin();
-    try {
-      this.renderer.render(this.scene, this.renderCamera ?? this.camera);
-    } finally {
-      this.gpu.end(now);
+    this.renderSkipped = this.skipRender?.(now) ?? false;
+    if (!this.renderSkipped) {
+      this.gpu.begin();
+      try {
+        this.renderer.render(this.scene, this.renderCamera ?? this.camera);
+      } finally {
+        this.gpu.end(now);
+      }
     }
     this.timeline.update(now, this.activeSplats, this.isLodIdle());
   }
