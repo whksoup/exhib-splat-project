@@ -19,11 +19,11 @@ describe("guessTier", () => {
 });
 
 describe("FrameGovernor", () => {
-  /** Feed `seconds` of frames at `ms` each; return the steps taken. */
-  function run(g: FrameGovernor, start: number, seconds: number, ms: number) {
+  /** Feed `seconds` of frames at `ms` each, drawing `drawn(budget)` splats; return the steps taken. */
+  function run(g: FrameGovernor, start: number, seconds: number, ms: number, drawn: (budget: number) => number = (b) => b) {
     const steps = [];
     for (let t = start; t < start + seconds * 1000; t += ms) {
-      const s = g.sample(t, ms);
+      const s = g.sample(t, ms, drawn(g.state.budget));
       if (s) steps.push(s);
     }
     return steps;
@@ -36,10 +36,33 @@ describe("FrameGovernor", () => {
     expect(new FrameGovernor(TIERS.high, 9_900_000).state.budget).toBe(9_900_000);
   });
 
-  it("steps budget down, then resolution, never below the floor", () => {
+  it("steps budget down while it binds, then resolution, never below the floor", () => {
     const g = new FrameGovernor(TIERS.mid, 16_300_000);
-    run(g, 0, 60, 50);
+    run(g, 0, 90, 50);
     expect(g.state.budget).toBe(TIERS.mid.minBudget);
+    expect(g.state.scale).toBeCloseTo(TIERS.mid.minScale);
+  });
+
+  it("goes straight to resolution when the budget isn't what limits the frame", () => {
+    const g = new FrameGovernor(TIERS.mid, 16_300_000);
+    run(g, 0, 30, 50, () => 2_000_000);
+    expect(g.state.budget).toBe(5_000_000);
+    expect(g.state.scale).toBeLessThan(1);
+  });
+
+  it("reverts a step that drops to a coarse level, and keeps that budget as the floor", () => {
+    const g = new FrameGovernor(TIERS.mid, 16_300_000);
+    // Coarse-level cliff below 4M: drawn collapses from the budget to 0.4M.
+    run(g, 0, 60, 50, (b) => (b >= 4_000_000 ? b : 400_000));
+    expect(g.floor).toBe(5_000_000);
+    expect(g.state.budget).toBe(5_000_000);
+    expect(g.state.scale).toBeCloseTo(TIERS.mid.minScale);
+  });
+
+  it("reverts a step that has no effect (single-level model)", () => {
+    const g = new FrameGovernor(TIERS.mid, 9_900_000);
+    run(g, 0, 60, 50, () => 5_000_000);
+    expect(g.state.budget).toBe(5_000_000);
     expect(g.state.scale).toBeCloseTo(TIERS.mid.minScale);
   });
 

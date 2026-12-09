@@ -44,12 +44,22 @@ export function attachTier(viewer: Viewer, config: ViewerConfig): { status: () =
 
   if (config.governor !== false) {
     const gpuTimer = viewer.gpu as { supported?: boolean; samples: { latest(): number | null } };
+    // Ignore the load: first frames run 33-67 ms while the model streams in, which read as a slow GPU.
+    // Arm once 3 s have passed and GSL has nothing in flight, or after 20 s regardless.
+    const startedAt = performance.now();
+    let armed = false;
     viewer.onFrame.push(({ dtMs, now }) => {
       if (document.hidden || dtMs <= 0) return;
+      if (!armed) {
+        const t = now - startedAt;
+        armed = (t > 3000 && !(viewer.gsl?.isFetching() ?? false)) || t > 20000;
+        if (!armed) return;
+        console.info(`[tier] governor armed after ${(t / 1000).toFixed(1)} s`);
+      }
       // GPU time shows headroom under vsync; a long rAF interval shows trouble the GPU timer misses (CPU sort, uploads).
       const gpuMs = gpuTimer.supported ? gpuTimer.samples.latest() : null;
       const ms = gpuMs !== null && dtMs < 20 ? gpuMs : dtMs;
-      const step = governor.sample(now, ms);
+      const step = governor.sample(now, ms, viewer.activeSplats);
       if (!step) return;
       lastStep = step;
       apply();
@@ -81,6 +91,7 @@ export function attachTier(viewer: Viewer, config: ViewerConfig): { status: () =
         `tier ${s.tier} (${s.reason})\n` +
         `budget ${(s.budget / 1e6).toFixed(2)}M  drawn ${(viewer.activeSplats / 1e6).toFixed(2)}M\n` +
         `px ${s.pixelRatio.toFixed(2)} (scale ${s.scale})  p90 ${last()?.toFixed(1) ?? "-"} ms / ${tier.targetMs}\n` +
+        `floor ${(governor.floor / 1e6).toFixed(2)}M\n` +
         (s.lastStep ? `last: ${s.lastStep.reason}` : "");
     }, 500);
   }

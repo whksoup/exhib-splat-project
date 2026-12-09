@@ -36,8 +36,8 @@ export interface Tier {
 
 export const TIERS: Record<TierId, Tier> = {
   high: { id: "high", maxBudget: null, minBudget: 4_000_000, maxPixelRatio: 2, minScale: 0.75, startScale: 1, targetMs: 17.5 },
-  mid: { id: "mid", maxBudget: 5_000_000, minBudget: 1_500_000, maxPixelRatio: 1, minScale: 0.7, startScale: 1, targetMs: 22 },
-  low: { id: "low", maxBudget: 2_000_000, minBudget: 600_000, maxPixelRatio: 1, minScale: 0.6, startScale: 0.75, targetMs: 25 },
+  mid: { id: "mid", maxBudget: 5_000_000, minBudget: 2_000_000, maxPixelRatio: 1, minScale: 0.7, startScale: 1, targetMs: 22 },
+  low: { id: "low", maxBudget: 3_000_000, minBudget: 1_500_000, maxPixelRatio: 1, minScale: 0.6, startScale: 0.75, targetMs: 25 },
 };
 
 export function isTierId(v: unknown): v is TierId {
@@ -83,28 +83,47 @@ const WINDOW_MS = 1000;
 const DOWN_WINDOWS = 2;
 const UP_WINDOWS = 5;
 const DOWN_FACTOR = 0.75;
+/** Budget growth per up step when the budget limits what is drawn / when it doesn't. */
 const UP_FACTOR = 1.15;
+const UP_FACTOR_FREE = 1.5;
 const SCALE_STEP = 0.1;
 /** Up only when p90 is under this share of the target (headroom). */
 const HEADROOM = 0.7;
 /** Down when p90 is over this share of the target. */
 const OVER = 1.15;
+/** The budget limits the frame when GSL draws at least this share of it. */
+const BINDING = 0.85;
+/** After a budget step down, drawn falling under this share of before = a quality cliff (fell to a coarse level). */
+const CLIFF = 0.5;
+/** ...and falling by less than this share of the budget's cut = the step did nothing (single-level model). */
+const NO_EFFECT = 0.3;
 
 /**
  * Frame-time governor. Feed it every frame's duration (rAF interval, or GPU ms when timestamp
  * queries work: an rAF interval can't drop below the display's refresh, so it can't show headroom
- * on a 60 Hz screen with a 17.5 ms target). It returns a step when budget or scale should change.
+ * on a 60 Hz screen) and the splats drawn. It returns a step when budget or scale should change.
+ *
+ * Checked on the RTX 5080 (9 Dec): budget steps only help while the budget is what limits the
+ * frame. Below the level a view needs, GSL drops to a coarser LoD (Oculus: 2.07M drawn -> 0.39M,
+ * walls turn to dots), and on single-level models (Lobby-10M) the budget does nothing at all. So
+ * a budget step is judged one window later: a cliff or no effect reverts it and makes the old
+ * budget a floor; resolution steps take over from there.
  */
 export class FrameGovernor {
   private windowStart = -1;
   private samples: number[] = [];
+  private drawn = 0;
   private over = 0;
   private under = 0;
   /** Windows to skip after a step, so the change shows in the numbers before the next. */
   private settle = 0;
+  /** A budget step waiting for its verdict. */
+  private pending: { from: number; drawnBefore: number } | null = null;
+  /** Lowest budget worth using (raised when a step down hit a cliff or did nothing). */
+  floor: number;
   state: GovernorState;
   readonly maxBudget: number;
-  history: { at: number; p90: number; step?: GovernorStep }[] = [];
+  history: { at: number; p90: number; drawn: number; step?: GovernorStep }[] = [];
 
   /**
    * `ceiling`: the tier whose budget cap the governor may climb to. Same as `tier` when the tier is
@@ -118,45 +137,64 @@ export class FrameGovernor {
   ) {
     const cap = (t: Tier) => Math.max(1, Math.min(modelBudget, t.maxBudget ?? Infinity));
     this.maxBudget = Math.max(cap(tier), cap(ceiling));
+    this.floor = Math.min(tier.minBudget, cap(tier));
     this.state = { budget: cap(tier), scale: tier.startScale };
   }
 
-  /** One frame's cost in ms; returns a step when the window that just closed calls for one. */
-  sample(now: number, ms: number): GovernorStep | null {
+  /** One frame: its cost in ms and the splats drawn. Returns a step when the window that just closed calls for one. */
+  sample(now: number, ms: number, drawn = 0): GovernorStep | null {
     if (this.windowStart < 0) this.windowStart = now;
     if (ms > 0 && ms < 1000) this.samples.push(ms);
+    this.drawn = drawn;
     if (now - this.windowStart < WINDOW_MS) return null;
     const p = p90(this.samples);
     this.samples = [];
     this.windowStart = now;
     if (p === null) return null;
-    const entry: { at: number; p90: number; step?: GovernorStep } = { at: now, p90: p };
+    const entry: { at: number; p90: number; drawn: number; step?: GovernorStep } = { at: now, p90: p, drawn };
     this.history.push(entry);
     if (this.history.length > 120) this.history.shift();
-    if (this.settle > 0) {
-      this.settle--;
-      return null;
-    }
-    const t = this.tier.targetMs;
-    this.over = p > t * OVER ? this.over + 1 : 0;
-    this.under = p < t * HEADROOM ? this.under + 1 : 0;
     let step: GovernorStep | null = null;
-    if (this.over >= DOWN_WINDOWS) step = this.down(p);
-    else if (this.under >= UP_WINDOWS) step = this.up(p);
+    if (this.pending) step = this.judge(p);
+    else if (this.settle > 0) this.settle--;
+    else {
+      const t = this.tier.targetMs;
+      this.over = p > t * OVER ? this.over + 1 : 0;
+      this.under = p < t * HEADROOM ? this.under + 1 : 0;
+      if (this.over >= DOWN_WINDOWS) step = this.down(p);
+      else if (this.under >= UP_WINDOWS) step = this.up(p);
+    }
     if (step) {
       this.over = this.under = 0;
-      this.settle = 1;
+      if (!this.pending) this.settle = 1;
       entry.step = step;
     }
     return step;
   }
 
+  /** The window after a budget step down: keep it, or revert it and raise the floor. */
+  private judge(p: number): GovernorStep | null {
+    const { from, drawnBefore } = this.pending!;
+    this.pending = null;
+    this.settle = 1;
+    const ratio = drawnBefore > 0 ? this.drawn / drawnBefore : 1;
+    const cut = 1 - this.state.budget / from;
+    const noEffect = 1 - ratio < cut * NO_EFFECT;
+    if (ratio >= CLIFF && !noEffect) return null;
+    this.floor = from;
+    this.state = { budget: from, scale: this.state.scale };
+    const why = ratio < CLIFF ? "dropped to a coarse level" : "had no effect";
+    return { ...this.state, reason: `p90 ${p.toFixed(1)} ms: fewer splats ${why}, budget back` };
+  }
+
   private down(p: number): GovernorStep | null {
     const { budget, scale } = this.state;
     const tier = this.tier;
-    // Budget first (fewer splats sorted and drawn), then resolution (fill rate).
-    if (budget > tier.minBudget) {
-      this.state = { budget: Math.max(tier.minBudget, Math.round(budget * DOWN_FACTOR)), scale };
+    const binding = this.drawn >= budget * BINDING;
+    // Budget first while it is what limits the frame, then resolution (fill rate).
+    if (binding && budget > this.floor) {
+      this.pending = { from: budget, drawnBefore: this.drawn };
+      this.state = { budget: Math.max(this.floor, Math.round(budget * DOWN_FACTOR)), scale };
       return { ...this.state, reason: `p90 ${p.toFixed(1)} ms > ${tier.targetMs} ms: fewer splats` };
     }
     if (scale > tier.minScale + 1e-6) {
@@ -174,7 +212,8 @@ export class FrameGovernor {
       return { ...this.state, reason: `p90 ${p.toFixed(1)} ms, headroom: higher resolution` };
     }
     if (budget < this.maxBudget) {
-      this.state = { budget: Math.min(this.maxBudget, Math.round(budget * UP_FACTOR)), scale };
+      const f = this.drawn >= budget * BINDING ? UP_FACTOR : UP_FACTOR_FREE;
+      this.state = { budget: Math.min(this.maxBudget, Math.round(budget * f)), scale };
       return { ...this.state, reason: `p90 ${p.toFixed(1)} ms, headroom: more splats` };
     }
     return null;
