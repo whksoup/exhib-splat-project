@@ -1,6 +1,7 @@
 /**
  * Applies a desktop GPU tier to a running viewer and drives the frame-time governor (src/tier.ts).
  */
+import * as THREE from "three";
 import type { ViewerConfig } from "./config";
 import { FrameGovernor, guessTier, resetGovernor, TIERS, type GovernorStep, type TierId } from "./tier";
 import type { Viewer } from "./viewer";
@@ -13,6 +14,7 @@ export interface TierStatus {
   budget: number;
   scale: number;
   pixelRatio: number;
+  moving: boolean;
   governor: boolean;
   lastStep?: GovernorStep;
 }
@@ -70,10 +72,39 @@ export function attachTier(viewer: Viewer, config: ViewerConfig, hooks: TierHook
   const basePixelRatio = Math.min(window.devicePixelRatio || 1, tier.maxPixelRatio, config.pixelRatio ?? Infinity);
   let lastStep: GovernorStep | undefined;
 
+  // Motion resolution: render smaller while the camera moves, full again once it has been still for 300 ms.
+  const motionScale = config.motionScale ?? tier.motionScale;
+  let moving = false;
+  let stillSince = 0;
+  const lastCam = new THREE.Matrix4();
   const apply = () => {
     viewer.detail = viewer.detail * (governor.state.budget / Math.max(1, viewer.budget));
-    viewer.setPixelRatio(basePixelRatio * governor.state.scale);
+    viewer.setPixelRatio(basePixelRatio * governor.state.scale * (moving ? motionScale : 1));
   };
+  if (motionScale < 1)
+    viewer.onFrame.push(({ now }) => {
+      const m = viewer.camera.matrixWorld;
+      let delta = 0;
+      for (let i = 0; i < 16; i++) delta = Math.max(delta, Math.abs(m.elements[i] - lastCam.elements[i]));
+      lastCam.copy(m);
+      if (delta > 1e-5) {
+        stillSince = now;
+        if (!moving) {
+          moving = true;
+          apply();
+        }
+      } else if (moving && now - stillSince > 300) {
+        moving = false;
+        apply();
+      }
+    });
+  // Streaming limits for the tier (8 GB unified memory on a base MacBook), unless the config / URL set them.
+  // The models load after this, so every stream gets them.
+  const gslOpts = (viewer.gsl as unknown as { opts?: { cooldownMs?: number; maxConcurrentLoads?: number } } | null)?.opts;
+  if (gslOpts && tier.id !== "high") {
+    if (config.gsl?.cooldownMs === undefined) gslOpts.cooldownMs = tier.cooldownMs;
+    if (config.gsl?.maxConcurrentLoads === undefined) gslOpts.maxConcurrentLoads = tier.maxConcurrentLoads;
+  }
   apply();
   // Splat footprint and faint-fragment cut: fewer fragments per splat, which is what tile GPUs (Apple M1) pay for.
   const sr = viewer.gsl?.splatRenderer as { maxStdDev: number; minAlpha: number } | undefined;
@@ -125,6 +156,7 @@ export function attachTier(viewer: Viewer, config: ViewerConfig, hooks: TierHook
     budget: Math.round(viewer.budget),
     scale: governor.state.scale,
     pixelRatio: viewer.pixelRatio,
+    moving,
     governor: config.governor !== false,
     ...(lastStep && { lastStep }),
   });

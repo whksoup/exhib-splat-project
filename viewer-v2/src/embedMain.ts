@@ -254,6 +254,15 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
     return;
   }
   const v = viewer;
+  if (config.walkBench)
+    void import("./walkBench").then(({ attachWalkBench }) =>
+      attachWalkBench(
+        v,
+        nav,
+        () => (brush.director ? brush.director.phase === "full" : (v.gsl?.isIdle() ?? true)),
+        () => ({ ...(tier?.status() ?? {}) }),
+      ),
+    );
   // Measurement hook for the fine-streaming benchmark (reports/benchmarks/2026-12-02-fine-stream/specs.mjs).
   (window as unknown as { walkStats: (windowMs?: number) => unknown }).walkStats = (windowMs = 600_000) => {
     const streams = (v.gsl?.streams ?? []).map((s) => s.stats);
