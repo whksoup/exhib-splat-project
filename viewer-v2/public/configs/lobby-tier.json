@@ -1,0 +1,46 @@
+{
+  "renderer": "gsl",
+  "overlay": false,
+  "models": [
+    {
+      "url": "/exhib/splat/models/Lobby-10M/lod-meta.json"
+    }
+  ],
+  "budget": 9895691,
+  "speed": 1,
+  "camera": {
+    "position": [
+      3,
+      0.5,
+      0.65
+    ],
+    "target": [
+      -4.97,
+      0,
+      -0.93
+    ],
+    "fov": 60
+  },
+  "navigation": {
+    "collision": "/exhib/assets/splat-nav/lobby-collision.glb",
+    "metresPerUnit": 5.26289,
+    "eyeHeight": 2.6,
+    "radius": 0.3,
+    "height": 2.8,
+    "stepHeight": 0.35,
+    "walkSpeed": 2.2,
+    "runSpeed": 4.5,
+    "spawn": {
+      "position": [
+        -0.0649,
+        0.1265,
+        0.0385
+      ],
+      "yaw": 78.86,
+      "pitch": 0
+    },
+    "fallbackFloorY": -1.6
+  },
+  "tier": "auto",
+  "tierHud": true
+}
