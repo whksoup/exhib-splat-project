@@ -7,6 +7,7 @@
  * A published build (VITE_STATIC=1, scene/published.ts) has no dev server: the
  * start page lists scenes/index.json and ?scene= opens the scene view-only.
  */
+import { attachTier } from "./tierRuntime";
 import "./style.css";
 import { validateScene, type SceneDoc } from "../../shared/scene-schema.mjs";
 import { AlignMode, localAlignBinding } from "./align/alignMode";
@@ -122,6 +123,7 @@ async function main(): Promise<void> {
     showMessage(ui, { title: "Renderer failed to start", lines: [(err as Error).message], error: true });
     return;
   }
+  attachTier(viewer, config);
   // Exposed for console debugging and future automation (e.g. scripted test routes).
   const w = window as unknown as Record<string, unknown>;
   w.viewer = viewer;

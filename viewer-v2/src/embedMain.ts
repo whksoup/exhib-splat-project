@@ -7,6 +7,7 @@
  * runs on a WalkHost: the viewer-v2 Viewer (Spark / GSL) by default, or the
  * SuperSplat viewer with `?renderer=supersplat` (src/supersplatWalk.ts).
  */
+import { attachTier, type TierStatus } from "./tierRuntime";
 import * as THREE from "three";
 import { effectiveBudget, type ViewerConfig } from "./config";
 import { resolveDevice, type DeviceInfo } from "./device";
@@ -41,7 +42,7 @@ export interface WalkHost {
   setSuspended(suspended: boolean): void;
   /** Called every frame, after the walk has moved the camera. */
   onFrame(fn: (now: number) => void): void;
-  diagnostics(): { renderer: string; budget: number; activeSplats: number; models: string[]; errors: string[] };
+  diagnostics(): { renderer: string; budget: number; activeSplats: number; models: string[]; errors: string[]; tier?: TierStatus };
   dispose(): void;
 }
 
@@ -80,6 +81,8 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
     return;
   }
   const nav = attachNavigation(viewer, ui);
+  // Desktop GPU tier + frame-time governor (?tier=auto|high|mid|low; off unless set).
+  const tier = attachTier(viewer, config);
   // Fine-chunk streaming pilot: take over LoD selection of the SOG stream before it first selects.
   if (config.fine && viewer.gsl) {
     // The radial trail preset drives the fine stream's selection itself (fineTrail.ts): no regions, no treatments.
@@ -247,6 +250,7 @@ export async function runEmbedded(app: HTMLElement, ui: HTMLElement, config: Vie
         activeSplats: v.activeSplats,
         models: v.models.map((m) => m.spec.url),
         errors: [...v.errors],
+        ...(tier && { tier: tier.status() }),
       }),
       dispose: () => v.dispose(),
     },

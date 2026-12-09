@@ -97,8 +97,9 @@ export class Viewer {
   readonly onFrame: FrameHook[] = [];
   /** When set, the render loop draws with this camera instead of `camera` (plan mode, plan capture). */
   renderCamera: THREE.Camera | null = null;
-  /** Effective pixel ratio after caps/overrides. */
-  readonly pixelRatio: number;
+  /** Effective pixel ratio after caps/overrides (setPixelRatio changes it: tier governor). */
+  pixelRatio: number;
+  private container: HTMLElement;
   /** 32-byte ExtSplats (float32 centres) instead of 16-byte PackedSplats: ?extSplats=, else on unless mobile. */
   readonly extSplats: boolean;
 
@@ -138,6 +139,7 @@ export class Viewer {
   ) {
     // Spark docs: antialias must stay off; MSAA adds cost and no quality for splats.
     this.renderer = gslSetup?.renderer ?? new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+    this.container = container;
     this.pixelRatio = config.pixelRatio ?? Math.min(window.devicePixelRatio || 1, device.profile.maxPixelRatio);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(container.clientWidth, container.clientHeight);
@@ -591,6 +593,15 @@ export class Viewer {
     }
     if (moved) this.lastCameraMatrix.copy(this.camera.matrixWorld);
     return moved;
+  }
+
+  /** Change the render resolution (pixel ratio) at runtime; GSL's LoD resolution follows. */
+  setPixelRatio(ratio: number): void {
+    const r = Math.max(0.25, Math.min(4, ratio));
+    if (Math.abs(r - this.pixelRatio) < 1e-3) return;
+    this.pixelRatio = r;
+    this.renderer.setPixelRatio(r);
+    this.resize(this.container);
   }
 
   private resize(container: HTMLElement): void {

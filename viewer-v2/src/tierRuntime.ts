@@ -1,0 +1,87 @@
+/**
+ * Applies a desktop GPU tier to a running viewer and drives the frame-time governor (src/tier.ts).
+ */
+import type { ViewerConfig } from "./config";
+import { FrameGovernor, guessTier, TIERS, type GovernorStep, type TierId } from "./tier";
+import type { Viewer } from "./viewer";
+
+export interface TierStatus {
+  tier: TierId;
+  forced: boolean;
+  reason: string;
+  gpu: string;
+  budget: number;
+  scale: number;
+  pixelRatio: number;
+  governor: boolean;
+  lastStep?: GovernorStep;
+}
+
+/** Desktop only: phones keep mobileBudget and PHONE_STREAMING. Returns null when no tier applies. */
+export function attachTier(viewer: Viewer, config: ViewerConfig): { status: () => TierStatus } | null {
+  const choice = config.tier;
+  if (!choice || choice === "off") return null;
+  if (viewer.device.mobile || viewer.device.profile.id !== "desktop") return null;
+
+  const gpu = viewer.gpuInfo();
+  const guess = guessTier(gpu);
+  const forced = choice !== "auto";
+  const tier = TIERS[forced ? choice : guess.tier];
+  // An unsure guess may climb to the full budget if frame times allow.
+  const ceiling = forced || guess.sure ? tier : TIERS.high;
+  const modelBudget = viewer.budget;
+  const governor = new FrameGovernor(tier, modelBudget, ceiling);
+  const basePixelRatio = Math.min(window.devicePixelRatio || 1, tier.maxPixelRatio, config.pixelRatio ?? Infinity);
+  let lastStep: GovernorStep | undefined;
+
+  const apply = () => {
+    viewer.detail = viewer.detail * (governor.state.budget / Math.max(1, viewer.budget));
+    viewer.setPixelRatio(basePixelRatio * governor.state.scale);
+  };
+  apply();
+  console.info(`[tier] ${tier.id} (${forced ? "forced" : guess.reason}; GPU "${gpu}"): budget ${governor.state.budget}, px ${viewer.pixelRatio.toFixed(2)}`);
+
+  if (config.governor !== false) {
+    const gpuTimer = viewer.gpu as { supported?: boolean; samples: { latest(): number | null } };
+    viewer.onFrame.push(({ dtMs, now }) => {
+      if (document.hidden || dtMs <= 0) return;
+      // GPU time shows headroom under vsync; a long rAF interval shows trouble the GPU timer misses (CPU sort, uploads).
+      const gpuMs = gpuTimer.supported ? gpuTimer.samples.latest() : null;
+      const ms = gpuMs !== null && dtMs < 20 ? gpuMs : dtMs;
+      const step = governor.sample(now, ms);
+      if (!step) return;
+      lastStep = step;
+      apply();
+      console.info(`[tier] ${step.reason} -> budget ${step.budget}, scale ${step.scale}`);
+    });
+  }
+
+  const status = (): TierStatus => ({
+    tier: tier.id,
+    forced,
+    reason: forced ? "forced" : guess.reason,
+    gpu,
+    budget: Math.round(viewer.budget),
+    scale: governor.state.scale,
+    pixelRatio: viewer.pixelRatio,
+    governor: config.governor !== false,
+    ...(lastStep && { lastStep }),
+  });
+
+  if (config.tierHud) {
+    const hud = document.createElement("div");
+    hud.style.cssText =
+      "position:fixed;left:8px;bottom:8px;z-index:50;font:11px/1.4 ui-monospace,monospace;color:#cfe;background:#0009;padding:6px 8px;border-radius:4px;pointer-events:none;white-space:pre";
+    document.body.appendChild(hud);
+    const last = () => governor.history.at(-1)?.p90;
+    setInterval(() => {
+      const s = status();
+      hud.textContent =
+        `tier ${s.tier} (${s.reason})\n` +
+        `budget ${(s.budget / 1e6).toFixed(2)}M  drawn ${(viewer.activeSplats / 1e6).toFixed(2)}M\n` +
+        `px ${s.pixelRatio.toFixed(2)} (scale ${s.scale})  p90 ${last()?.toFixed(1) ?? "-"} ms / ${tier.targetMs}\n` +
+        (s.lastStep ? `last: ${s.lastStep.reason}` : "");
+    }, 500);
+  }
+  return { status };
+}

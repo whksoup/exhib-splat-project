@@ -8,6 +8,7 @@
  */
 import type { DeviceProfileId } from "./device";
 import type { FineStreamOptions } from "./fineStream";
+import { isTierId, type TierId } from "./tier";
 
 const isTreatment = (v: string | null) => v === "grow" || v === "ripple" || v === "dissolve" || v === "instant";
 import {
@@ -120,6 +121,15 @@ export interface ViewerConfig {
   configUrl?: string;
   /** Fine-chunk streaming pilot for SOG LoD models (src/fineStream.ts); off unless set. ?fine=0 turns it off. */
   fine?: FineStreamOptions;
+  /**
+   * Desktop GPU tier (src/tier.ts): "auto" guesses from the GPU name, or force high / mid / low.
+   * Unset or "off" = today's behaviour (the model's full budget). ?tier= overrides.
+   */
+  tier?: TierId | "auto" | "off";
+  /** With a tier: adapt budget and resolution to frame time (default on). ?governor=0 turns it off. */
+  governor?: boolean;
+  /** Show the tier / governor readout (?tierHud=1). */
+  tierHud?: boolean;
 }
 
 /** Shape of the optional JSON file. Everything optional; URL params override. */
@@ -321,7 +331,14 @@ export async function loadConfig(search = window.location.search, base?: ViewerC
     benchSeconds: num(q.get("bench")) ?? file.benchSeconds,
     configUrl,
     ...(fine && { fine }),
+    ...(tierParam(q.get("tier") ?? file.tier) && { tier: tierParam(q.get("tier") ?? file.tier) }),
+    governor: bool(q.get("governor")) ?? file.governor ?? true,
+    tierHud: bool(q.get("tierHud")) ?? file.tierHud ?? false,
   };
+}
+
+function tierParam(v: unknown): ViewerConfig["tier"] | undefined {
+  return isTierId(v) || v === "auto" || v === "off" ? v : undefined;
 }
 
 /**
